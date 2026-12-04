@@ -4,7 +4,8 @@
 #   sbatch --export=SESSION=hpc1,RUN=<session root>,CODE=<code dir> --time=03:00:00 \
 #          --output=<project dir>/logs/%x-%j.out experiments/sat/hpc/zenith.sbatch
 #
-# Optional: PER_GPU (default 3), ONLY (comma-separated run labels), TUNED_FROM (hpc2: root of the hpc1 session),
+# Optional: PER_GPU (default 3), ONLY (run labels joined by "+": sbatch --export splits its own list at commas),
+# TUNED_FROM (hpc2: root of the hpc1 session),
 # PREVIOUS (root of an earlier session whose runs this one repeats; the report compares them), W, ENV, CACHE.
 # A smaller pre-flight on one GPU: sbatch --gres=gpu:1 -c 16 --export=...,ONLY=<labels> ... (the options override
 # the lines below). Charge: GPUs x wall time. Ask the research lead before a job of more than 4 GPU-hours on Zenith;
@@ -40,7 +41,7 @@ trap 'rm -rf "$STAGE"' EXIT
 # 2. The session.
 "$STAGE/env/bin/python" experiments/sat/hpc/launch.py run --session "$SESSION" --root "$RUN" --cache-dir "$STAGE/cache" \
       --gpus "${SLURM_GPUS_ON_NODE:-8}" --per-gpu "${PER_GPU:-3}" ${TUNED_FROM:+--tuned-from "$TUNED_FROM"} \
-      ${PREVIOUS:+--previous-root "$PREVIOUS"} ${ONLY:+--only "$ONLY"}
+      ${PREVIOUS:+--previous-root "$PREVIOUS"} ${ONLY:+--only "${ONLY//+/,}"}
 code=$?
 # 3. Files the runs created in the cache (partitions, token caches) go back to the project storage for later jobs.
 rsync -a "$STAGE/cache/sat/" "$CACHE/sat/" && echo "cache files created in this job copied back"
