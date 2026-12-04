@@ -190,7 +190,10 @@ def launch(args, session):
     gpus = 1 if device == "cpu" else args.gpus
     record = {"session": session.name, "title": session.title, "root": str(root), "commit": git_commit(), "gpus": gpus, "per_gpu": args.per_gpu,
               "device": device, "tiny": args.tiny, "started_at": stamp(), "finished_at": None, "workers": {}, "runs": {}, "reused": [], "stale": [],
-              "tails": {}, "environment": {}}
+              "tails": {}, "environment": {}, "slots": args.per_gpu * (1 if device == "cpu" else args.gpus), "running": {},
+              # What a monitor needs to show progress without the session lists: every run, its rounds and expected minutes.
+              "plan": [{"label": run.label, "task": run.task, "rounds": int(round(run.hours * 6)), "expected_minutes": run.expected_minutes(),
+                        "what": run.describe()} for run in runs]}
     resources, todo = Resources(), []
     resources.ready |= existing
     for run in runs:
@@ -246,6 +249,7 @@ def launch(args, session):
             return
         run = by_label[label]
         running.pop(label, None)
+        record["running"].pop(label, None)
         resources.release(label)
         if (root / "runs" / label / "config.json").exists():
             resources.created(run)
@@ -314,6 +318,8 @@ def launch(args, session):
                 worker["busy"], worker["since"] = run.label, time.perf_counter()
                 running[run.label] = slot
                 worker["inbox"].put((run.label, argvs[run.label], str(root / "runs" / run.label), str(root / "logs" / f"{run.label}.log")))
+                record["running"][run.label] = {"gpu": slots[slot], "worker": slot, "started_at": stamp()}
+                save()
                 say(f"START {run.label} on GPU {slots[slot]} (worker {slot}): {run.describe()}")
         try:
             handle(outbox.get(timeout=5))

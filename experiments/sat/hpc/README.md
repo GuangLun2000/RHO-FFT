@@ -14,6 +14,7 @@ would go to start-up.
 | `report.py` | The Chinese report for the research lead, built from the run directories alone (`report.md`, `report.json`) |
 | `prefetch.py` | Downloads the pinned data and models on a login node (compute nodes are offline) |
 | `zenith.sbatch` | The Slurm job: one Zenith node, 8 GPUs, 3 runs per GPU |
+| `monitor.py` | Runs on this machine: copies the session from the server every minute and shows how far it is (runs done, what each GPU runs, time left) |
 
 ## Sessions
 
@@ -45,7 +46,10 @@ measured yet.
    sbatch --export=SESSION=hpc1,RUN=<root>,CODE=<code> --time=02:00:00 --output=<logs>/%x-%j.out experiments/sat/hpc/zenith.sbatch
    ```
    Ask the research lead before a job of more than 4 GPU-hours. A whole node is 8 GPU-hours per hour.
-4. **Following it.** The job log shows a line when a run starts or ends and a status line every minute. Each run's
+4. **Following it.** On this machine, with the SSH master open:
+   `python experiments/sat/hpc/monitor.py --remote <root> --local colab_results_feedback/<folder> --job <id>`.
+   It copies the session here every minute and shows one screen of progress. The job log on the server shows a
+   line when a run starts or ends and a status line every minute. Each run's
    own output, a line per round, is in `<root>/logs/<label>.log`.
 5. **Results.** `<root>/report.md` is written at the end of the job. `report.py` (or `launch.py report`) rebuilds it
    at any time from the run directories. Copy the root back into `colab_results_feedback/` and update the milestone

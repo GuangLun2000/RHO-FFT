@@ -22,7 +22,7 @@ def load(name):
     return module
 
 
-S, R, L = load("sessions"), load("report"), load("launch")
+S, R, L, M = load("sessions"), load("report"), load("launch"), load("monitor")
 
 
 def fake_steps():
@@ -157,7 +157,8 @@ def test_launcher_runs_in_process_what_the_command_line_runs(tmp_path):
     args = Namespace(root=root, cache_dir=tmp_path / "cache", device="cpu", gpus=1, per_gpu=2, threads=2, only=None, tiny=True)
     assert L.launch(args, session) == 0
     record = json.loads((root / "session.json").read_text())
-    assert record["finished_at"] and set(record["runs"]) == {run.label for run in runs}
+    assert record["finished_at"] and set(record["runs"]) == {run.label for run in runs} and record["running"] == {}
+    assert [item["label"] for item in record["plan"]] == [run.label for run in runs] and record["plan"][0]["rounds"] == 3
     assert all(item["status"] == "COMPLETED" for item in record["runs"].values()) and len(record["workers"]) == 2
     assert {item["worker"] for item in record["runs"].values()} <= {0, 1}   # four runs on two workers: some ran after another
     for run in runs:
@@ -207,3 +208,25 @@ def test_hpc1_repeats_the_whole_study_of_december_4(tmp_path):
     assert rows["t2-full"]["now"] is None and rows["t2-full"]["then"] is None
     text = R.render(data)
     assert "## 0 与 12 月 4 日的运行对齐" in text and "| `t2-m7-line` | `t2-revised` | 96.00 | 95.00 |" in text
+
+
+def test_monitor_shows_how_far_a_session_is(tmp_path):
+    """A session of four runs: one completed, one running on GPU 2 at round 30 of 144, one failed, one waiting."""
+    plan = [{"label": label, "task": "t2", "rounds": 144, "expected_minutes": 4.0, "what": label} for label in ("a", "b", "c", "d")]
+    record = {"session": "hpc1", "title": "测试", "started_at": "2026-12-05T10:00:00+00:00", "finished_at": None, "slots": 24,
+              "workers": {str(i): {} for i in range(24)}, "plan": plan, "running": {"b": {"gpu": 2, "worker": 10}},
+              "runs": {"a": {"status": "COMPLETED", "finished_at": "2026-12-05T10:05:00+00:00", "wall_s": 240.0},
+                       "c": {"status": "FAILED", "finished_at": "2026-12-05T10:06:00+00:00", "wall_s": 10.0}}}
+    (tmp_path / "session.json").write_text(json.dumps(record))
+    for label, status in (("a", {"status": "COMPLETED", "last_completed_round": 144}), ("b", {"status": "RUNNING", "last_completed_round": 30})):
+        (tmp_path / "runs" / label).mkdir(parents=True)
+        (tmp_path / "runs" / label / "status.json").write_text(json.dumps(status))
+    (tmp_path / "runs" / "a" / "summary.json").write_text(json.dumps({"status": "COMPLETED", "last_evaluation": {"accuracy": 0.962}}))
+    loaded, rows, fraction = M.progress(tmp_path)
+    states = {row["label"]: row["state"] for row in rows}
+    assert states == {"a": "COMPLETED", "b": "RUNNING", "c": "FAILED", "d": "WAITING"}
+    assert fraction == pytest.approx((1 + 30 / 144 + 1 + 0) / 4)   # a failed run counts as work that is over
+    text = M.screen(Namespace(job="42", last=6), loaded, rows, fraction, {"state": "RUNNING", "elapsed": "10:00", "limit": "3:00:00", "node": "gpu-u-53"})
+    assert "作业 42：运行中 · 节点 gpu-u-53" in text and "1/4 完成 · 1 在跑 · 1 等待 · 1 失败" in text
+    assert "GPU 2: b 30/144" in text and "验证准确率 96.20%" in text and "失败的（日志在 logs/<运行>.log）：c" in text
+    assert "还没有 session.json" in M.screen(Namespace(job=None, last=6), {}, [], 0.0, None)
