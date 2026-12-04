@@ -140,6 +140,18 @@ def test_resources_let_one_run_create_a_shared_file_first():
     assert resources.free(S.Run("w", "t2", "ideal", zonly=True))
 
 
+def test_the_launcher_plans_without_importing_torch():
+    """The launcher's own process plans the session and checks every configuration without torch (its import
+    takes minutes on the project storage); only the workers import it."""
+    code = ("import sys; sys.path[:0] = [%r, %r]; import launch as L, sessions as S; from ho_fl.sat.config import parse_sat_config; "
+            "run = S.hpc1().runs[0]; L.existing_resources(run, parse_sat_config(L.argv_for(run, '/tmp/x', {'cache_dir': '/tmp/c', 'device': 'cpu'}))); "
+            "print('torch' in sys.modules)") % (str(HPC), str(REPO))
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=REPO)
+    assert done.stdout.strip() == "False", done.stderr[-2000:]
+    from ho_fl.sat.datasets import data_dir
+    assert data_dir("/c", "humaid", True) == Path("/c/sat/data/humaid-tiny")
+
+
 def test_arguments_reach_the_configuration_unchanged(tmp_path):
     run = S.Run("p", "t2", "revised_fixed90", seed=43, hours=12.0, server_lr=3.0, zonly=True, head_rows=True, pi_b=0.1)
     cfg = parse_sat_config(L.argv_for(run, tmp_path / "out", {"cache_dir": str(tmp_path), "device": "cpu"}))

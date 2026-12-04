@@ -140,10 +140,14 @@ class Resources:
 
 
 def existing_resources(run, cfg):
-    """The shared files of ``run`` (``Run.resources``) that are already in the cache: nobody has to create them."""
-    from ho_fl.sat.datasets import data_dir
-
+    """The shared files of ``run`` (``Run.resources``) that are already in the cache: nobody has to create them.
+    The paths are those of ``ho_fl.sat.datasets.data_dir`` and ``load_humaid_tokens``, written out here because
+    importing that module imports torch, which takes minutes on the project storage (the tests compare them)."""
     cache, spec = Path(cfg.cache_dir), cfg.spec
+
+    def data_dir(root, dataset, tiny=False):
+        return Path(root) / "sat" / "data" / (dataset + ("-tiny" if tiny else ""))
+
     if spec.kind == "text":
         prepared = [data_dir(cache, "humaid", cfg.tiny) / "data.json",
                     cache / "sat" / "tokens" / f"humaid{'-tiny' if cfg.tiny else ''}-{spec.model}-len{spec.max_length}.json"]
