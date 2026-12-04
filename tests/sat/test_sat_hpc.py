@@ -1,5 +1,6 @@
 """The HPC launcher, its session lists and its report (experiments/sat/hpc/)."""
 import importlib.util
+import os
 import json
 import subprocess
 import sys
@@ -242,3 +243,20 @@ def test_monitor_shows_how_far_a_session_is(tmp_path):
     assert "作业 42：运行中 · 节点 gpu-u-53" in text and "1/4 完成 · 1 在跑 · 1 等待 · 1 失败" in text
     assert "GPU 2: b 30/144" in text and "验证准确率 96.20%" in text and "失败的（日志在 logs/<运行>.log）：c" in text
     assert "还没有 session.json" in M.screen(Namespace(job=None, last=6), {}, [], 0.0, None)
+
+
+def test_staging_copies_trees_with_their_links(tmp_path):
+    stage = load("stage")
+    source = tmp_path / "env"
+    (source / "lib" / "pkg").mkdir(parents=True)
+    (source / "lib" / "pkg" / "big.so").write_bytes(b"x" * 100000)
+    (source / "lib" / "pkg" / "a.py").write_text("print(1)\n")
+    (source / "bin").mkdir()
+    (source / "bin" / "python").symlink_to("/usr/bin/python3")        # an absolute link stays as it is
+    (source / "lib" / "alias").symlink_to("pkg", target_is_directory=True)   # a link to a directory is not followed
+    (source / "empty").mkdir()
+    total, _ = stage.stage([(str(source), str(tmp_path / "staged"))], threads=4, say=lambda text: None)
+    staged = tmp_path / "staged"
+    assert total == 100000 + 9 and (staged / "lib" / "pkg" / "big.so").read_bytes() == b"x" * 100000
+    assert os.readlink(staged / "bin" / "python") == "/usr/bin/python3" and os.readlink(staged / "lib" / "alias") == "pkg"
+    assert (staged / "empty").is_dir() and (staged / "lib" / "pkg" / "a.py").read_text() == "print(1)\n"

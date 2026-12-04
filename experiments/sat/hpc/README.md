@@ -14,6 +14,7 @@ would go to start-up.
 | `report.py` | The Chinese report for the research lead, built from the run directories alone (`report.md`, `report.json`) |
 | `prefetch.py` | Downloads the pinned data and models on a login node (compute nodes are offline) |
 | `zenith.sbatch` | The Slurm job: one Zenith node, 8 GPUs, 3 runs per GPU |
+| `stage.py` | At the start of a job: copies the Python environment and the data cache into node memory, many files at once (the project storage reads at about 67 MB/s per stream) |
 | `monitor.py` | Runs on this machine: copies the session from the server every minute and shows how far it is (runs done, what each GPU runs, time left) |
 
 ## Sessions
