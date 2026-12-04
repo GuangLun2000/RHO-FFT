@@ -70,12 +70,17 @@ def decide(r, view, budget, timeline, batteries, method, cfg, backend, roles):
             continue
 
         def runs_zo(cut):
-            # With the step-length search only a satellite without any backpropagation through the blocks spends
-            # forward passes on a zeroth-order part: its q probes per batch cost what q directions did.
-            return method.zo and cut > 0 and (not method.zo_search or cut >= task.depth)
+            # With the step-length search only the probing satellites flood a report of the zeroth-order format.
+            # Satellites without any backpropagation (variant "line") spend on it the forward passes of their
+            # zeroth-order part: q probes per batch cost what q directions did. Under "line_b" the backbone
+            # satellites probe; their q probes per batch are full forward passes on top of their training.
+            if method.zo_search:
+                return method.probes(cut, task.depth)
+            return method.zo and cut > 0
 
         def seconds(cut, lit=sunlit):
-            return compute_time_s(kind, lit, cut, task.depth, cfg.E, cfg.q, runs_zo(cut), cfg.t_fwd, cfg.slowdown)
+            extra = cfg.E * cfg.q if method.zo_search and method.prober == "backbone" and runs_zo(cut) else 0
+            return compute_time_s(kind, lit, cut, task.depth, cfg.E, cfg.q, runs_zo(cut), cfg.t_fwd, cfg.slowdown, extra)
 
         powered = seconds(cut) is not None
         if not powered and method.feasibility:

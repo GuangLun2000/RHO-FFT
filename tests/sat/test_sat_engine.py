@@ -10,7 +10,7 @@ import ho_fl.sat.engine as engine
 from ho_fl.aggregation import Update, aggregate, apply
 from ho_fl.io import tensor_hash
 from ho_fl.model import block_index, register_head
-from ho_fl.sat.aggregate import Groups, Term, channel_statistics, extension, first_order_turn, replica_difference, step_length, sum_terms, weigh_terms
+from ho_fl.sat.aggregate import Groups, Term, advance, channel_statistics, extension, first_order_turn, replica_difference, step_length, sum_terms, weigh_terms
 from ho_fl.sat.backend import SatBackend
 from ho_fl.sat.cli import main as cli_main
 from ho_fl.sat.client import train_participation
@@ -499,3 +499,112 @@ def test_the_search_runs_on_the_text_task(make):
     rounds, ledger = read_jsonl(Path(cfg.output) / "rounds.jsonl"), read_jsonl(Path(cfg.output) / "ledger.jsonl")
     assert summary["status"] == "COMPLETED" and all(row["fo_bytes"] == 0 and row["zo"] for row in ledger if row["kind"] == "Z")
     assert all(row["search"]["reports"] == row["participants"]["Z"] for row in rounds[1:]) and rounds[1]["search"]["loss"] is not None
+
+
+# --- variants added on 2026-12-04: the controls of the search and the rows of the head -------------------------------------
+
+def test_new_variants_are_switches_too(make):
+    probed = resolve("m7", ["fo_mean", "line_b"])
+    assert (probed.zo_search, probed.prober, probed.upstream_rule) == (True, "backbone", False)
+    assert probed.probes(0, 12) and not probed.probes(3, 12) and not probed.probes(12, 12)
+    assert resolve("m7", ["line"]).probes(12, 12) and not resolve("m7", ["line"]).probes(0, 12) and not METHODS["m7"].probes(12, 12)
+    assert resolve("m2", ["mom90"]).momentum == 0.9 and not resolve("m2", ["mom50"]).upstream_rule
+    assert resolve("m0", ["head_rows"]).head_rows and not resolve("m0", ["head_rows"]).upstream_rule
+    for variants in (["line", "line_b"], ["mom50", "mom90"], ["line", "zo_zeroed", "mom90"]):
+        with pytest.raises(ValueError):
+            resolve("m7", variants)
+    with pytest.raises(ValueError):
+        resolve("m2", ["line_b"])                          # nothing zeroth-order to probe with
+    with pytest.raises(ValueError):
+        make(task="t1", method="m2", variant="head_rows")  # the text task has no head
+    with pytest.raises(ValueError):
+        make(method="m7", variant="fo_mean,line_b", q=3)
+
+
+def test_head_rows_average_each_class_over_the_participants_that_saw_it():
+    """Three participants on a head of three classes (weight 3 x 2, bias 3) and one block. Participant 0 saw
+    classes 0 and 1, participant 1 class 1, participant 2 class 2; nobody saw a class twice except class 1."""
+    register_head(["head.w", "head.b"], 1)
+    block, weight, bias = "m.layers.0.w", "head.w", "head.b"
+    state = {block: torch.zeros(2), weight: torch.zeros(3, 2), bias: torch.zeros(3)}
+    rows = [torch.tensor([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0]]), torch.tensor([[5.0, 5.0], [4.0, 4.0], [7.0, 7.0]]),
+            torch.tensor([[9.0, 9.0], [9.0, 9.0], [6.0, 6.0]])]
+    terms = [Term(sid, {block: torch.tensor([float(sid), 1.0]), weight: rows[sid], bias: rows[sid][:, 0].clone()}, {}) for sid in range(3)]
+    seen = {0: {0, 1}, 1: {1}, 2: {2}}
+    method = resolve("m2", ["head_rows"])
+    update = weigh_terms(state, terms, method, seen)
+    assert update.divisor[weight] == update.divisor[bias] == 1 and update.divisor[block] == 3
+    assert update.tensors[weight].tolist() == [[1.0, 1.0], [3.0, 3.0], [6.0, 6.0]]   # class 1: (2 + 4) / 2
+    assert update.tensors[bias].tolist() == [1.0, 3.0, 6.0] and (update.tensors[block] / 3).tolist() == [1.0, 1.0]
+    # A class nobody saw keeps its row; without the switch, or without the classes, the rule is the usual one.
+    nobody = weigh_terms(state, terms, method, {0: {0}, 1: {0}, 2: {0}})
+    assert nobody.tensors[weight][1:].abs().sum() == 0 and nobody.tensors[weight][0].tolist() == [5.0, 5.0]
+    plain = weigh_terms(state, terms, METHODS["m2"])
+    assert plain.divisor[weight] == 3 and plain.tensors[weight].tolist() == [[15.0, 15.0], [15.0, 15.0], [16.0, 16.0]]
+    assert weigh_terms(state, terms, method).divisor[weight] == 3
+
+
+def test_a_fixed_coefficient_adds_that_share_of_the_previous_step():
+    """Heavy-ball momentum on one replica: step = fresh + 0.9 x previous step, the first round has no previous one."""
+    from types import SimpleNamespace
+
+    name = "m.layers.0.w"
+    groups = Groups({name: torch.zeros(2)}, planes=1)
+    delivery = SimpleNamespace(beacons={0}, on_time={0}, zo_received=set())
+    method = resolve("m2", ["mom90"])
+    expected = [[1.0, 0.0], [1.9, 1.0], [2.71, 1.9]]
+    for delta, after in zip(([1.0, 0.0], [0.0, 1.0], [0.0, 0.0]), expected):
+        report = SimpleNamespace(delta={name: torch.tensor(delta)}, cut=0, zo=False)
+        _, found = advance(groups, {0: report}, delivery, None, method, 1.0)
+        assert found is None and groups.state(0)[name].tolist() == pytest.approx(after)
+    assert groups.step(0)[name].tolist() == pytest.approx([0.81, 0.9])
+
+
+VARIANT_RUNS_NEW = {"m7 line_b": ("m7", "fo_mean,line_b"), "m7 line mom90": ("m7", "fo_mean,line,mom90"),
+                    "m2 mom90": ("m2", "mom90"), "m7 line head_rows": ("m7", "fo_mean,line,head_rows"),
+                    "m0 zonly head_rows": ("m0", "zonly,head_rows")}
+
+
+@pytest.fixture(scope="module")
+def new_variant_runs(make):
+    result = {}
+    for name, (method, variant) in VARIANT_RUNS_NEW.items():
+        cfg = make(method=method, variant=variant)
+        result[name] = (cfg, run(cfg))
+    return result
+
+
+def test_new_variants_keep_the_runs_paired_and_do_what_they_say(runs, variant_runs, new_variant_runs):
+    rounds = {name: read_jsonl(Path(cfg.output) / "rounds.jsonl") for name, (cfg, _) in new_variant_runs.items()}
+    ledgers = {name: read_jsonl(Path(cfg.output) / "ledger.jsonl") for name, (cfg, _) in new_variant_runs.items()}
+    assert all(summary["status"] == "COMPLETED" for _, summary in new_variant_runs.values())
+    full = {(row["round"], row["sid"]): row for row in read_jsonl(Path(runs["m7"][0].output) / "ledger.jsonl")}
+    line = {(row["round"], row["sid"]): row for row in read_jsonl(Path(variant_runs["m7 line"][0].output) / "ledger.jsonl")}
+    for name in ("m7 line_b", "m7 line mom90", "m7 line head_rows"):   # the same satellites, rounds, cuts and lottery
+        assert {(row["round"], row["sid"]): (row["cut"], row["lottery"], row["kind"]) for row in ledgers[name]} == \
+            {key: (row["cut"], row["lottery"], row["kind"]) for key, row in full.items()}
+    # The backbone satellites probe: they flood a report and spend 2 x 5 forward passes more; the forward-only ones
+    # only train the head and send their header, so they spend the probes less. The pooled probes come from the
+    # backbone participants.
+    for row in ledgers["m7 line_b"]:
+        before = line[row["round"], row["sid"]]
+        assert row["zo"] == (row["kind"] == "B") and row["report_bytes"] == (58 if row["kind"] == "B" else 18)
+        compare = {"B": float.__gt__, "H": float.__eq__, "Z": float.__lt__}[row["kind"]]
+        assert compare(float(row["tau_s"]), float(before["tau_s"]))
+    for row in rounds["m7 line_b"][1:]:
+        assert row["search"]["reports"] == row["participants"]["B"] == row["zo_reports"]["used"]
+    # A fixed coefficient replaces the measured extension; the probes are still taken.
+    measured = read_jsonl(Path(variant_runs["m7 line"][0].output) / "rounds.jsonl")
+    for row, other in zip(rounds["m7 line mom90"], measured):
+        assert row["search"]["beta"] == (0.0 if row["round"] == 0 else 0.9) and row["search"]["reports"] == other["search"]["reports"]
+    assert rounds["m7 line mom90"][1]["search"]["loss"] == measured[1]["search"]["loss"]   # same model until the first extension
+    # Momentum on the backbone-only method: the first two rounds are the plain method's, later ones are not.
+    plain = read_jsonl(Path(runs["m2"][0].output) / "rounds.jsonl")
+    assert [row["task_loss"] for row in rounds["m2 mom90"][:2]] == [row["task_loss"] for row in plain[:2]]
+    assert new_variant_runs["m2 mom90"][1]["final_parameter_sha256"] != runs["m2"][1]["final_parameter_sha256"]
+    assert all(row["search"] is None for row in rounds["m2 mom90"])
+    # The rows of the head change the model and nothing about who takes part.
+    assert new_variant_runs["m7 line head_rows"][1]["final_parameter_sha256"] != variant_runs["m7 line"][1]["final_parameter_sha256"]
+    config = read_json(Path(new_variant_runs["m0 zonly head_rows"][0].output) / "config.json")
+    assert config["method_switches"]["head_rows"] and "every row of the head" in config["aggregation"]
+    assert new_variant_runs["m0 zonly head_rows"][1]["held_out"] is not None

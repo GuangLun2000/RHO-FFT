@@ -36,7 +36,7 @@ from dataclasses import dataclass
 import torch
 
 from ..aggregation import Update, apply
-from ..model import block_index
+from ..model import HEAD_BLOCK, block_index
 from ..replay import replay_client
 from .client import zo_packet
 
@@ -174,8 +174,17 @@ def round_updates(groups, reports, delivery, cfg):
     return updates, terms
 
 
+def _rows_seen(tensor, classes):
+    """A 0/1 column over the rows of a head tensor (one row per class), shaped to multiply ``tensor``: 1 for the
+    classes in ``classes``."""
+    mask = torch.zeros(tensor.shape[0], dtype=tensor.dtype, device=tensor.device)
+    if classes:
+        mask[torch.as_tensor(sorted(classes), dtype=torch.long, device=tensor.device)] = 1
+    return mask.view(-1, *([1] * (tensor.dim() - 1)))
+
+
 @torch.no_grad()
-def weigh_terms(state, terms, method):
+def weigh_terms(state, terms, method, seen=None):
     """The ``Update`` of a group under the switches of ``method`` (``None`` when nobody is counted).
 
     Per tensor, with ``F`` the sum of the first-order updates, ``n`` the number of participants that sent one,
@@ -186,18 +195,28 @@ def weigh_terms(state, terms, method):
         fo_average "senders", n > 0            F / n + w Z / N            written as (F + (w n / N) Z) / n
         fo_average "senders", n = 0            w Z / N
 
+    With ``head_rows`` (``seen``: participant -> the classes in the batches of its participation) every row ``c``
+    of a head tensor is the sum of the rows ``c`` of the participants that saw class ``c``, divided by their
+    number; a row nobody saw stays as it is. Those tensors are divided here, row by row, and carry the divisor 1.
+
     A tensor nobody sent anything for is absent from the update. The sums are accumulated from zeros in the order
     of the terms, like ``sum_terms``, so where every participant sends a first-order update (n = N, no Z) the
     result is bitwise the one of the default rule.
     """
     if not terms:
         return None
-    count, first, zeroth, senders = len(terms), {}, {}, Counter()
+    rows = method.head_rows and seen is not None
+    count, first, zeroth, senders, holders = len(terms), {}, {}, Counter(), {}
     for term in terms:
         for name, tensor in term.first_order.items():
             if name not in first:
                 first[name] = torch.zeros_like(state[name])
-            first[name].add_(tensor)
+            if rows and name in HEAD_BLOCK:
+                mask = _rows_seen(tensor, seen.get(term.sid, ()))
+                first[name].add_(tensor * mask)
+                holders[name] = holders[name] + mask if name in holders else mask
+            else:
+                first[name].add_(tensor)
             senders[name] += 1
         if method.zo_weight:
             for name, tensor in term.zeroth_order.items():
@@ -206,6 +225,9 @@ def weigh_terms(state, terms, method):
                 zeroth[name].add_(tensor)
     tensors, divisor = {}, {}
     for name in state:
+        if name in holders:   # a head tensor under head_rows: no zeroth-order part (the head is always first-order)
+            tensors[name], divisor[name] = first[name].div_(holders[name].clamp_min(1)), 1
+            continue
         own = method.fo_average == "senders" and senders[name] > 0
         number = senders[name] if own else count
         total = first.get(name)
@@ -271,7 +293,7 @@ def extension(fresh, previous, alpha):
 
 
 @torch.no_grad()
-def advance(groups, reports, delivery, cfg, method, server_lr, probes=None):
+def advance(groups, reports, delivery, cfg, method, server_lr, probes=None, seen=None):
     """A round under the switches of a variant: every replica group gets its new state. Returns the terms per group
     (for the diagnostics) and, with the step-length search, what the search of the first group found.
 
@@ -279,18 +301,28 @@ def advance(groups, reports, delivery, cfg, method, server_lr, probes=None):
     ``ho_fl.aggregation.apply``), so a variant that changes nothing for a method ends in bitwise the same state.
     Every replica of a group holds the same state, the same previous step and the same flooded probes, so all of
     them compute the same extension: the replicas stay identical without exchanging anything more.
+
+    With a fixed coefficient (``momentum``) and no search, every round adds that share of the group's previous
+    step: heavy-ball momentum, ``step <- fresh + momentum * previous step``. ``seen`` is what ``head_rows`` needs
+    (``weigh_terms``).
     """
     terms, found = {}, None
     for group in groups.ids:
         state = groups.state(group)
         terms[group] = round_terms(state, reports, delivery, cfg, replay=bool(method.zo_weight) and not method.zo_search)
-        update = weigh_terms(state, terms[group], method)
+        update = weigh_terms(state, terms[group], method, seen)
         if update is None:
             continue
         new = {name: tensor.clone() for name, tensor in state.items()}
         apply(new, update, server_lr)
         if not method.zo_search:
-            groups.place(group, new)
+            if method.momentum:
+                previous = groups.step(group)
+                for name, tensor in (previous or {}).items():
+                    new[name].add_(tensor, alpha=method.momentum)
+                groups.place(group, new, {name: new[name] - state[name] for name in new})
+            else:
+                groups.place(group, new)
             continue
         previous = groups.step(group)
         held = [probes[sid] for sid in sorted(probes or {}) if sid in delivery.zo_received]   # the probes every replica holds
@@ -300,6 +332,8 @@ def advance(groups, reports, delivery, cfg, method, server_lr, probes=None):
         beta, kappa = extension({name: new[name] - state[name] for name in update.tensors}, previous, alpha)
         if not method.zo_weight:
             beta = 0.0   # the control: the probes are taken and reported, the model does not use them
+        elif method.momentum:
+            beta = method.momentum if previous else 0.0   # the control: a fixed share instead of the measured one
         if beta:
             for name, tensor in previous.items():
                 new[name].add_(tensor, alpha=beta)

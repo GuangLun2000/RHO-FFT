@@ -17,12 +17,13 @@ def power_cap_w(kind, sunlit):
     return spec.power_sun_w if sunlit else spec.power_eclipse_w
 
 
-def compute_time_s(kind, sunlit, cut, depth, E, q, zo, t_fwd, slowdown):
-    """Seconds of one participation: ``E * phi(cut, q) * t_fwd * slowdown * P_sun / P(t)``; ``None`` without power."""
+def compute_time_s(kind, sunlit, cut, depth, E, q, zo, t_fwd, slowdown, extra_forwards=0):
+    """Seconds of one participation: ``E * phi(cut, q) * t_fwd * slowdown * P_sun / P(t)``; ``None`` without power.
+    ``extra_forwards`` are further full forward passes (the probes of a backbone satellite under ``line_b``)."""
     power = power_cap_w(kind, sunlit)
     if power <= 0:
         return None
-    work = forward_equivalents("hofl", cut=cut, depth=depth, E=E, q=q, zo=zo)
+    work = forward_equivalents("hofl", cut=cut, depth=depth, E=E, q=q, zo=zo) + extra_forwards
     return work * t_fwd * slowdown[kind] * CLASS_SPECS[kind].power_sun_w / power
 
 

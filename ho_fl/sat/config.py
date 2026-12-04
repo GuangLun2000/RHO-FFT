@@ -89,7 +89,7 @@ CLASS_SPECS = {
 
 METHODS = ("m0", "m2", "m4", "m7")   # the methods implemented so far; m1, m3, m5, m6 follow in milestone P-S4
 DATA_VARIANTS = ("zonly",)           # another partition of the data (section 7.3)
-METHOD_VARIANTS = ("fo_mean", "zo_zeroed", "line")   # single switches of a method: ho_fl.sat.methods.VARIANTS
+METHOD_VARIANTS = ("fo_mean", "zo_zeroed", "line", "line_b", "mom50", "mom90", "head_rows")   # ho_fl.sat.methods.VARIANTS
 VARIANTS = DATA_VARIANTS + METHOD_VARIANTS            # the remaining variants of section 6.7 follow with E2
 
 
@@ -211,8 +211,10 @@ class SatConfig:
         if unknown:
             raise ValueError(f"Unsupported variant {unknown}; implemented: {', '.join(VARIANTS)}")
         resolve_method(self.method, self.variants)   # a variant has to fit the method
-        if "line" in self.variants and self.q != 2:
+        if ("line" in self.variants or "line_b" in self.variants) and self.q != 2:
             raise ValueError("The step-length search takes its two probes per batch from q, which has to be 2")
+        if "head_rows" in self.variants and self.spec.kind != "vision":
+            raise ValueError("head_rows averages the rows of a classification head; the text task has none")
         if self.scenario != "s1":
             raise ValueError("Training is defined on scenario s1 only; s2 is used for the topology computation")
         if self.lr == 0:

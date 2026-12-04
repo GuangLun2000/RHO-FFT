@@ -31,6 +31,23 @@ direction in it (cosine 0.0005 to the first-order part).
                 (``aggregate.step_length``, ``extension``): a momentum with a measured coefficient.
                 Satellites that backpropagate through part of the model leave the blocks below their cut alone. With
                 ``zo_zeroed`` the probes are still taken and logged, and the extension is left out.
+
+Variants added on 2026-12-04 (docs/reports/P-S4.md, section 4.2: the claim "the forward-only satellites decide how
+far to go" needs two controls, and the class held by forward-only satellites alone was not learnt by any method):
+
+    line_b      the step-length search of ``line``, measured by the backbone satellites (cut 0) on their own
+                batches instead of the forward-only ones: the same three losses, the same extension rule. A
+                backbone satellite then floods a report as well and spends q forward passes per batch more.
+                Forward-only satellites train the head of a vision task and send their header only.
+    mom50       a fixed coefficient instead of a measured one: every round adds 0.5 (``mom90``: 0.9) of the
+    mom90       previous step to the fresh one (heavy-ball momentum on the replicas). With ``line`` the probes are
+                still taken and logged, and the fixed coefficient replaces the measured extension.
+    head_rows   the rows of the classification head (one per class) are averaged over the participants that saw
+                the class in this participation's batches; the rows of the classes a participant did not see are
+                left out of its update. Without it every participant without examples of a class pushes that
+                class's output down at full strength (AdamW normalises the step), which is how a class held by a
+                few satellites is never learnt. The principle of ``fo_mean`` applied to the rows of the head.
+                Vision task only (the text task has no head).
 """
 from dataclasses import dataclass, replace
 
@@ -48,11 +65,22 @@ class Method:
     fo_average: str = "all"   # what the first-order sum of a tensor is divided by: "all" counted participants, or its "senders"
     zo_weight: float = 1.0    # weight of the zeroth-order part in the update; 0 leaves it out
     zo_search: bool = False   # forward-only satellites probe the step length along the previous update (variant "line")
+    prober: str = "forward_only"   # who probes for the search: satellites without backpropagation, or the "backbone" (cut 0)
+    momentum: float = 0.0     # fixed share of the previous step added to every round's step; replaces a measured one
+    head_rows: bool = False   # every row of the head is averaged over the participants that saw its class
 
     @property
     def upstream_rule(self):
         """Whether a round is aggregated exactly as upstream HO-FL does: one sum, divided by the participants."""
-        return self.fo_average == "all" and self.zo_weight == 1.0 and not self.zo_search
+        return (self.fo_average == "all" and self.zo_weight == 1.0 and not self.zo_search and not self.momentum
+                and not self.head_rows)
+
+    def probes(self, cut, depth):
+        """Whether a participant with this cut takes part in the step-length search: it measures three losses and
+        floods them in a report of the zeroth-order format."""
+        if not (self.zo and self.zo_search):
+            return False
+        return cut == 0 if self.prober == "backbone" else cut >= depth
 
 
 METHODS = {
@@ -66,7 +94,14 @@ VARIANTS = {
     "fo_mean": {"fo_average": "senders"},
     "zo_zeroed": {"zo_weight": 0.0},
     "line": {"zo_search": True},
+    "line_b": {"zo_search": True, "prober": "backbone"},
+    "mom50": {"momentum": 0.5},
+    "mom90": {"momentum": 0.9},
+    "head_rows": {"head_rows": True},
 }
+# Variants that cannot be combined: two searches, two fixed coefficients, and a fixed coefficient on a search whose
+# extension is switched off (``zo_zeroed`` with a search leaves the extension out; which of the two would hold?).
+EXCLUSIVE = (("line", "line_b"), ("mom50", "mom90"))
 
 
 def resolve(key, variants=()):
@@ -74,8 +109,14 @@ def resolve(key, variants=()):
     variant ``zonly``) are ignored. Raises ``ValueError`` for a variant that has nothing to act on."""
     method = METHODS[key]
     chosen = [name for name in variants if name in VARIANTS]
+    for pair in EXCLUSIVE:
+        if all(name in chosen for name in pair):
+            raise ValueError(f"Variants {pair[0]!r} and {pair[1]!r} exclude each other")
+    searched = any(name in chosen for name in ("line", "line_b"))
+    if searched and "zo_zeroed" in chosen and any(name in chosen for name in ("mom50", "mom90")):
+        raise ValueError("A fixed coefficient and a switched-off extension exclude each other")
     for name in chosen:
-        if name in ("zo_zeroed", "line") and not method.zo:
+        if name in ("zo_zeroed", "line", "line_b") and not method.zo:
             raise ValueError(f"Variant {name!r} needs a method with a zeroth-order part; {key} has none")
         method = replace(method, **VARIANTS[name])
     if chosen:

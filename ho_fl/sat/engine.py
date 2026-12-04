@@ -135,7 +135,12 @@ def run(cfg):
                                  if method.upstream_rule else
                                  f"first-order sum of a tensor divided by {'its senders' if method.fo_average == 'senders' else 'all participants'}; "
                                  f"zeroth-order part with weight {method.zo_weight:g}, divided by all participants"
-                                 + ("; extended along the previous update by the step-length search of the forward-only satellites" if method.zo_search else ""),
+                                 + (f"; extended along the previous update by the step-length search of the "
+                                    f"{'backbone' if method.prober == 'backbone' else 'forward-only'} satellites" if method.zo_search else "")
+                                 + (f"; a fixed {method.momentum:g} of the previous step added every round"
+                                    + (" in place of the measured extension (the probes are still taken)" if method.zo_search else "")
+                                    if method.momentum else "")
+                                 + ("; every row of the head divided by the participants that saw its class" if method.head_rows else ""),
                   "direction_seed_scheme": "stable_seed(seed, model, round, sid, 'zo_master')",
                   "lottery_seed_scheme": "stable_seed(seed, 'sat-lottery', round, sid) / 2**32",
                   "torch_version": torch.__version__, "cuda_version": torch.version.cuda,
@@ -179,15 +184,20 @@ def run(cfg):
             decisions = decide(r, view, budget, times, batteries, method, cfg, b, roles)
             participants = sorted(sid for sid, decision in decisions.items() if decision.participate)
             # Local training, each participant from the replica of its plane.
-            reports, probes, seconds, mark = {}, {}, {}, _clock(cuda)
+            reports, probes, seconds, seen, mark = {}, {}, {}, {}, _clock(cuda)
             for sid in participants:
                 group = groups.of_plane(roles.plane(sid))
                 # With the step-length search nobody estimates a gradient along random directions: the satellites
-                # that run a zeroth-order part (those without backpropagation) probe the previous step instead.
+                # that flood a report (those without backpropagation, or the backbone under line_b) probe the
+                # previous step instead.
                 reports[sid] = train_participation(b, groups.state(group), r, sid, decisions[sid].cut,
                                                    zo=decisions[sid].zo and not method.zo_search)
                 if method.zo_search and decisions[sid].zo and groups.step(group) is not None:
                     probes[sid] = probe_step(b, groups.state(group), groups.step(group), reports[sid].batches)
+                if method.head_rows:   # the classes of the examples the participant trained on in this round
+                    used = torch.as_tensor([i for batch in reports[sid].batches for i in batch], dtype=torch.long)
+                    labels = b.data["train"]["labels"]
+                    seen[sid] = set(torch.unique(labels[used.to(labels.device)]).tolist())
                 finished = _clock(cuda)
                 seconds[sid], mark = finished - mark, finished
             if not _all_finite(value for report in reports.values() for value in [*report.losses, *report.delta.values()]):
@@ -202,7 +212,7 @@ def run(cfg):
                 groups.apply(updates, cfg.server_lr)
             else:
                 updates = None
-                terms, search = advance(groups, reports, delivery, b.cfg, method, cfg.server_lr, probes)
+                terms, search = advance(groups, reports, delivery, b.cfg, method, cfg.server_lr, probes, seen)
             if not _all_finite(tensor for group in groups.ids for tensor in groups.state(group).values()):
                 diverged = r
                 break
