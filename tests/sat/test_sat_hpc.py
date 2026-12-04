@@ -181,3 +181,29 @@ def test_launcher_runs_in_process_what_the_command_line_runs(tmp_path):
     assert sorted(record["reused"]) == ["t1-d", "t2-b", "t2z-c"] and list(record["runs"]) == ["t2-a"] and len(record["stale"]) == 1
     text = L.write_report(session, root)
     assert "运行 4/4 完成" in text and (root / "report.md").exists()
+
+
+def test_hpc1_repeats_the_whole_study_of_december_4(tmp_path):
+    session = S.hpc1()
+    olds = [old for old, _ in session.previous]
+    assert len(olds) == len(set(olds)) == 11
+    for old, label in session.previous:   # the same settings as the study: one day, server step 1, seed 42, validation
+        run = session.run(label)
+        assert (run.task, run.hours, run.server_lr, run.seed, run.eval_split, run.head_rows) == ("t2", 24.0, 1.0, 42, "validation", False)
+        assert run.zonly == old.startswith("t2z")
+    # The report puts each repeat next to its earlier run.
+    previous = tmp_path / "previous"
+    write_run(previous / "x", "unused", [0.1])   # a stray directory does not matter
+    for name, values in (("t2-m2", [0.1, 0.5, 0.8]), ("t2-m7-line", [0.1, 0.6, 0.96])):
+        write_run(previous, name, values)
+        (previous / "runs" / name).rename(previous / "runs" / (name + ".tmp"))
+        (previous / "study").mkdir(exist_ok=True)
+        (previous / "runs" / (name + ".tmp")).rename(previous / "study" / name)
+    write_run(tmp_path / "now", "t2-backbone", [0.1, 0.5, 0.8])
+    write_run(tmp_path / "now", "t2-revised", [0.1, 0.6, 0.95])
+    data = R.collect(session, tmp_path / "now", previous)
+    rows = {row["label"]: row for row in data["previous"]}
+    assert rows["t2-backbone"]["largest"] == 0.0 and rows["t2-revised"]["largest"] == pytest.approx(0.01)
+    assert rows["t2-full"]["now"] is None and rows["t2-full"]["then"] is None
+    text = R.render(data)
+    assert "## 0 与 12 月 4 日的运行对齐" in text and "| `t2-m7-line` | `t2-revised` | 96.00 | 95.00 |" in text

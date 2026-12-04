@@ -30,6 +30,12 @@ def serve(slot, gpu, device, threads, inbox, outbox):
         os.environ["CUDA_VISIBLE_DEVICES"] = os.environ["HIP_VISIBLE_DEVICES"] = str(gpu)
     for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[name] = str(threads)
+    # MIOpen (ROCm) keeps its kernel databases in SQLite files; two dozen processes writing one of them at once can
+    # fail with a locked database. Every worker gets its own copy; it fills once per worker.
+    for name in ("MIOPEN_USER_DB_PATH", "MIOPEN_CUSTOM_CACHE_DIR"):
+        if os.environ.get(name):
+            os.environ[name] = os.path.join(os.environ[name], f"worker{slot}")
+            os.makedirs(os.environ[name], exist_ok=True)
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
     os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
     os.environ.setdefault("PYTHONUTF8", "1")

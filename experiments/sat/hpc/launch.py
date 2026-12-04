@@ -342,8 +342,8 @@ def launch(args, session):
     return 1 if failed or todo else 0
 
 
-def write_report(session, root):
-    data = R.collect(session, root)
+def write_report(session, root, previous_root=None):
+    data = R.collect(session, root, previous_root)
     text = R.render(data)
     (root / "report.md").write_text(text + "\n", encoding="utf-8")
     (root / "report.json").write_text(json.dumps(data, indent=1, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
@@ -363,6 +363,7 @@ def main(argv=None):
     parser.add_argument("--only", type=lambda text: [part for part in text.split(",") if part], help="comma-separated run labels")
     parser.add_argument("--tiny", action="store_true", help="CPU dry run on the synthetic assets of ho_fl.sat.testing")
     parser.add_argument("--tuned-from", type=Path, help="root of the hpc1 session (hpc2 takes its server steps from it)")
+    parser.add_argument("--previous-root", type=Path, help="root of the earlier session whose runs this one repeats (the report compares them)")
     args = parser.parse_args(argv)
     session = build_session(args.session, args.tuned_from)
     if args.command == "plan":
@@ -371,7 +372,7 @@ def main(argv=None):
     if args.root is None:
         parser.error("--root is required")
     code = launch(args, session) if args.command == "run" else 0
-    print(write_report(session, args.root.resolve()), flush=True)
+    print(write_report(session, args.root.resolve(), args.previous_root), flush=True)
     return code
 
 

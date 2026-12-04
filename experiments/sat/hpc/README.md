@@ -17,12 +17,15 @@ would go to start-up.
 
 ## Sessions
 
-- `hpc1`, 62 runs:
+- `hpc1`, 66 runs:
   - the server step of every configuration on both tasks (1, 3, 10 and 30; 12 simulated hours, validation split);
   - the controls that the claim about the step-length search needs: the step measured by the backbone satellites
     instead, and a fixed coefficient instead of the measured one;
   - the rule for the rows of the head, on the split in which River is held by forward-only satellites alone and on
-    the usual split.
+    the usual split;
+  - every run of the method study of 2026-12-04 again, with its settings unchanged. The report puts each next to
+    the earlier run (`--previous-root`), which checks that the new code, with its switches off, gives the same
+    results on the same kind of GPU.
 - `hpc2`: the main configurations with their selected steps, three seeds, test split, plus the backbone satellites
   made scarcer. It needs `--tuned-from <hpc1 root>` and the research lead's decision on the head rule
   (`HEAD_ROWS_FOR_ALL` in `sessions.py`).

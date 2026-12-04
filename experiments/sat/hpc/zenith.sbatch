@@ -4,7 +4,8 @@
 #   sbatch --export=SESSION=hpc1,RUN=<session root>,CODE=<code dir> --time=02:00:00 \
 #          --output=<project dir>/logs/%x-%j.out experiments/sat/hpc/zenith.sbatch
 #
-# Optional: PER_GPU (default 3), TUNED_FROM (hpc2: root of the hpc1 session), W, PY, CACHE (paths below).
+# Optional: PER_GPU (default 3), TUNED_FROM (hpc2: root of the hpc1 session), PREVIOUS (root of an earlier session
+# whose runs this one repeats; the report compares them), W, PY, CACHE (paths below).
 # Charge: 8 GPUs for the wall time of the job (the node is taken whole). Ask the research lead before a job of more
 # than 4 GPU-hours on Zenith; the launcher's "plan" command prints the estimate.
 #SBATCH -J rho-fft-hpc
@@ -30,5 +31,6 @@ mkdir -p "$MIOPEN_USER_DB_PATH" "$TRITON_CACHE_DIR" "$XDG_CACHE_HOME" "$RUN"
 cd "$CODE"
 echo "job ${SLURM_JOB_ID:-?} on $(hostname) at $(date -Is); code $(git rev-parse --short HEAD 2>/dev/null); session $SESSION -> $RUN"
 "$PY" experiments/sat/hpc/launch.py run --session "$SESSION" --root "$RUN" --cache-dir "$CACHE" \
-      --gpus "${SLURM_GPUS_ON_NODE:-8}" --per-gpu "${PER_GPU:-3}" ${TUNED_FROM:+--tuned-from "$TUNED_FROM"}
+      --gpus "${SLURM_GPUS_ON_NODE:-8}" --per-gpu "${PER_GPU:-3}" ${TUNED_FROM:+--tuned-from "$TUNED_FROM"} \
+      ${PREVIOUS:+--previous-root "$PREVIOUS"}
 echo "launcher exit code: $? at $(date -Is)"

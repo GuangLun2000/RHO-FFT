@@ -121,7 +121,24 @@ def steps_from(root):
             for step in [select(tuning, results)[0]] if step is not None}
 
 
-def collect(session, root):
+def previous_runs(session, root, previous_root):
+    """The runs of the session that repeat an earlier run (``Session.previous``) next to that run: end accuracy,
+    mean of the last three evaluations, the largest difference over the evaluations, and whether the final
+    parameters are bitwise the same."""
+    rows = []
+    for old, label in session.previous:
+        then_dir, now_dir = Path(previous_root) / "study" / old, Path(root) / "runs" / label
+        then_summary, now_summary = read_json(then_dir / "summary.json") or {}, read_json(now_dir / "summary.json") or {}
+        then = [row["accuracy"] for row in read_jsonl(then_dir / "eval.jsonl") if not row.get("final")]
+        now = [row["accuracy"] for row in read_jsonl(now_dir / "eval.jsonl") if not row.get("final")]
+        rows.append({"previous": old, "label": label, "then": then[-1] if then else None, "now": now[-1] if now else None,
+                     "largest": max((abs(a - b) for a, b in zip(then, now)), default=None),
+                     "same_bits": (then_summary.get("final_parameter_sha256") == now_summary.get("final_parameter_sha256"))
+                     if then_summary and now_summary else None})
+    return rows
+
+
+def collect(session, root, previous_root=None):
     root = Path(root)
     launch = read_json(root / "session.json") or {}
     ended = bool(launch.get("finished_at")) or not launch
@@ -135,7 +152,8 @@ def collect(session, root):
                   "pairs": [{"a": a, "b": b} for a, b in question.pairs]} for question in session.questions]
     return {"session": session.name, "title": session.title, "notes": list(session.notes), "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "launch": launch, "runs": results, "order": [run.label for run in session.runs],
-            "tunings": tunings, "questions": questions}
+            "tunings": tunings, "questions": questions,
+            "previous": previous_runs(session, root, previous_root) if previous_root and session.previous else [], "previous_root": str(previous_root) if previous_root else None}
 
 
 # --- rendering -------------------------------------------------------------------------------------------------------
@@ -188,6 +206,18 @@ def render(data):
         status += f"；会话用时 {launch['wall_s'] / 60:.0f} 分钟，约 {launch['wall_s'] / 3600 * (launch.get('gpus') or 1):.1f} GPU 小时（占用的卡数 × 用时）"
     lines += [status + "。", ""] + [f"- {note}" for note in data["notes"]] + [""]
 
+    if data.get("previous"):
+        rows = data["previous"]
+        same = sum(1 for row in rows if row["same_bits"])
+        largest = max((row["largest"] for row in rows if row["largest"] is not None), default=None)
+        lines += ["## 0 与 12 月 4 日的运行对齐", "",
+                  f"这些运行与 `{data['previous_root']}` 下的运行设置完全相同（同一种 GPU、同一套软件），只是用的是新代码、开关都关着。"
+                  f"{len(rows)} 次里 {same} 次训练结束时的参数逐位相同" + ("" if largest is None else f"；各次评估之间最大相差 {100 * largest:.2f} 个点") + "。", "",
+                  "| 当时的运行 | 这次的运行 | 当时结束时 % | 这次结束时 % | 参数逐位相同 |", "| --- | --- | --- | --- | --- |"]
+        for row in rows:
+            bits = "是" if row["same_bits"] else ("未运行" if row["same_bits"] is None else "否")
+            lines.append(f"| `{row['previous']}` | `{row['label']}` | {pct(row['then'], 2)} | {pct(row['now'], 2)} | {bits} |")
+        lines.append("")
     lines += ["## 1 结论", ""]
     for task in ("t2", "t1"):
         chosen = [item for item in data["tunings"] if item["task"] == task and item["selected"] is not None]
@@ -261,9 +291,10 @@ def main(argv=None):
     parser.add_argument("--session", required=True, choices=sorted(S.SESSIONS))
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--tuned-from", type=Path, help="root of the hpc1 session (hpc2 takes its server steps from it)")
+    parser.add_argument("--previous-root", type=Path, help="root of the earlier session the runs of Session.previous repeat")
     args = parser.parse_args(argv)
     session = S.hpc2(steps_from(args.tuned_from)) if args.session == "hpc2" else S.SESSIONS[args.session]()
-    data = collect(session, args.root)
+    data = collect(session, args.root, args.previous_root)
     text = render(data)
     (args.root / "report.md").write_text(text + "\n", encoding="utf-8")
     (args.root / "report.json").write_text(json.dumps(data, indent=1, ensure_ascii=False, default=str) + "\n", encoding="utf-8")

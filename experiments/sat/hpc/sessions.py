@@ -26,7 +26,18 @@ CONFIGS = {
     "revised_fixed90": ("m7", "fo_mean,line,mom90", "修订后的方法，不用测出的步长、每轮固定加 0.9 个上一轮的更新"),
     "backbone_mom50": ("m2", "mom50", "只让强星训练，每轮固定加 0.5 个上一轮的更新"),
     "backbone_mom90": ("m2", "mom90", "只让强星训练，每轮固定加 0.9 个上一轮的更新"),
+    "full_fomean": ("m7", "fo_mean", "完整方法，一阶按送来的人数平均"),
+    "full_fomean_nozo": ("m7", "fo_mean,zo_zeroed", "完整方法，一阶按送来的人数平均、零阶不计入更新"),
+    "zo_flood_nozo": ("m4", "zo_zeroed", "纯零阶泛洪，零阶不计入更新（只训分类头）"),
 }
+
+# The method study of 2026-11-26 (Colab) and 2026-12-04 (Zenith, job 42521190): its run directories under
+# study/ and the hpc1 runs with the same settings (EuroSAT, 24 simulated hours, server step 1, seed 42, validation).
+# hpc1 repeats all eleven, so its new runs are compared with runs whose numbers are known, on the same kind of GPU.
+STUDY_1204 = (("t2-m2", "t2-backbone"), ("t2-m7-line", "t2-revised"), ("t2-m7-line-zo_zeroed", "t2-revised_nosearch"),
+              ("t2-m7", "t2-full"), ("t2-m7-fo_mean", "t2-full_fomean"), ("t2-m7-fo_mean-zo_zeroed", "t2-full_fomean_nozo"),
+              ("t2z-m2", "t2z-backbone"), ("t2z-m7-line", "t2z-revised"), ("t2z-m7-line-zo_zeroed", "t2z-revised_nosearch"),
+              ("t2z-m0", "t2z-ideal"), ("t2-m4-zo_zeroed", "t2-zo_flood_nozo"))
 
 # Wall minutes of a run of 24 simulated hours on one GPU by itself (Zenith MI355X, 2026-12-04, without the start-up;
 # HumAID from the A100 estimate of docs/reports/P-S4.md). Only the order of the queue and the projection depend on it.
@@ -106,6 +117,7 @@ class Session:
     tunings: tuple = ()
     questions: tuple = ()
     notes: tuple = field(default=())   # sentences the report repeats under its title
+    previous: tuple = ()               # ((directory of an earlier run under study/, label of the run repeating it), ...)
 
     def run(self, label):
         return next(run for run in self.runs if run.label == label)
@@ -155,7 +167,8 @@ def hpc1():
                                            "revised_fixed90", "backbone_mom50", "backbone_mom90")]
     river = [day(config, zonly=True, head_rows=rows) for config in ("ideal", "backbone", "revised", "revised_nosearch") for rows in (False, True)]
     usual = [day(config, head_rows=True) for config in ("backbone", "revised")]
-    runs += controls + river + usual
+    repeat = [day(config) for config in ("full", "full_fomean", "full_fomean_nozo", "zo_flood_nozo")]   # the rest of the 12-04 study
+    runs += controls + river + usual + repeat
     t2 = lambda config, **switches: run_label("t2", config, **switches)   # noqa: E731
     questions = (
         Question("由推理芯片卫星测步长，还是由强星测：哪个更好？（只差谁来测）",
@@ -173,9 +186,10 @@ def hpc1():
         Question("分类头按类别平均，在常规划分上有没有副作用？",
                  ((t2("backbone", head_rows=True), t2("backbone")), (t2("revised", head_rows=True), t2("revised")))),
     )
-    notes = ("选步长的运行 12 个仿真小时、种子 42、在验证集上评估；其余运行 24 个仿真小时、服务器步长 1、种子 42、验证集。",
-             "选步长对每种配置用同一条规则：最后三次评估的平均最高者；最好的是 10 时才看 30；发散的不参加。")
-    return Session("hpc1", "选服务器步长、步长搜索的两个对照、分类头按类别平均", tuple(runs), tuple(tunings), questions, notes)
+    notes = ("选步长的运行 12 个仿真小时、种子 42、在验证集上评估；其余运行 24 个仿真小时、服务器步长 1、种子 42、验证集，与 11 月 26 日和 12 月 4 日的对照实验完全相同。",
+             "选步长对每种配置用同一条规则：最后三次评估的平均最高者；最好的是 10 时才看 30；发散的不参加。",
+             "12 月 4 日在 Zenith 上跑过的 11 次运行在这里全部重跑一次（第 0 节），用来确认新代码在开关关闭时结果不变。")
+    return Session("hpc1", "选服务器步长、步长搜索的两个对照、分类头按类别平均", tuple(runs), tuple(tunings), questions, notes, STUDY_1204)
 
 
 MAIN = ("ideal", "backbone", "zo_flood", "revised", "revised_nosearch")
