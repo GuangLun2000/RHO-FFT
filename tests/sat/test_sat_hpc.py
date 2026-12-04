@@ -1,0 +1,183 @@
+"""The HPC launcher, its session lists and its report (experiments/sat/hpc/)."""
+import importlib.util
+import json
+import subprocess
+import sys
+from argparse import Namespace
+from pathlib import Path
+
+import pytest
+
+from ho_fl.harness import tree_environment
+from ho_fl.sat.config import SatConfig, parse_sat_config
+
+REPO = Path(__file__).resolve().parents[2]
+HPC = REPO / "experiments" / "sat" / "hpc"
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(f"sat_hpc_{name}", HPC / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+S, R, L = load("sessions"), load("report"), load("launch")
+
+
+def fake_steps():
+    return {(task, config): 1.0 for task in S.TUNED for config in S.MAIN}
+
+
+# --- the session lists -----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("session", [S.hpc1(), S.hpc2(fake_steps())], ids=["hpc1", "hpc2"])
+def test_sessions_are_well_formed(session):
+    labels = [run.label for run in session.runs]
+    assert len(labels) == len(set(labels))
+    for run in session.runs:   # every configuration resolves (nothing is loaded)
+        cfg = SatConfig(**run.fields()).resolve()
+        assert (cfg.method, cfg.variant, cfg.server_lr) == (run.method, run.variant, run.server_lr)
+        assert run.expected_minutes() > 0 and run.describe().startswith(S.TASK_NAMES[run.task])
+    for tuning in session.tunings:
+        assert [step for step, _ in tuning.labels] == list(S.STEPS) and all(label in labels for _, label in tuning.labels)
+    for question in session.questions:
+        assert question.pairs and all(a in labels and b in labels for a, b in question.pairs)
+    assert S.DEFAULT_PI == SatConfig().pi
+
+
+def test_hpc1_asks_what_the_plan_says():
+    session = S.hpc1()
+    assert {(tuning.task, tuning.config) for tuning in session.tunings} == {(task, config) for task, configs in S.TUNED.items() for config in configs}
+    tune = [run for run in session.runs if run.label.startswith("tune-")]
+    assert all(run.hours == 12.0 and run.eval_split == "validation" and run.seed == 42 for run in tune)
+    rest = [run for run in session.runs if run not in tune]
+    assert all(run.task == "t2" and run.hours == 24.0 and run.server_lr == 1.0 for run in rest)
+    assert {run.config for run in rest} >= {"revised_bprobe", "revised_fixed50", "revised_fixed90", "backbone_mom50", "backbone_mom90"}
+    assert sum(run.zonly for run in rest) == 8 and sum(run.head_rows for run in rest) == 6
+    with pytest.raises(KeyError):
+        S.hpc2({})
+
+
+# --- the selection of the server step ---------------------------------------------------------------------------------
+
+def scored(**scores):
+    """Results of a tuning group from ``lr1=0.8, lr30=None, ...``; a string is a status other than COMPLETED."""
+    tuning = S.Tuning("t2", "backbone", tuple((step, f"lr{step:g}") for step in S.STEPS))
+    results = {}
+    for step in S.STEPS:
+        value = scores.get(f"lr{step:g}")
+        results[f"lr{step:g}"] = ({"status": value, "last3": None} if isinstance(value, str) else
+                                  {"status": "COMPLETED" if value is not None else "NOT RUN", "last3": value})
+    return R.select(tuning, results)
+
+
+def test_server_step_is_selected_by_the_rule_of_the_brief():
+    assert scored(lr1=0.80, lr3=0.85, lr10=0.83, lr30=0.90)[0] == 3.0        # 30 only counts when 10 is best
+    assert scored(lr1=0.80, lr3=0.85, lr10=0.88, lr30=0.90)[:1] == (30.0,)
+    best, _, note = scored(lr1=0.80, lr3=0.85, lr10=0.88, lr30=0.86)
+    assert best == 10.0 and "不更好" in note
+    best, _, note = scored(lr1=0.80, lr3=0.85, lr10=0.88)
+    assert best == 10.0 and "没有完成" in note
+    assert scored(lr1=0.85, lr3=0.85, lr10=0.80)[0] == 1.0                     # a tie goes to the smaller step
+    assert scored(lr1=0.80, lr3="DIVERGED", lr10=0.82, lr30=0.95)[0] == 30.0   # a diverged run takes no part
+    assert scored(lr1="FAILED", lr3="DIVERGED")[0] is None
+
+
+# --- the report -------------------------------------------------------------------------------------------------------
+
+def write_run(root, label, accuracies, status="COMPLETED", held_out=None, classes=("A", "B")):
+    path = Path(root) / "runs" / label
+    path.mkdir(parents=True)
+    rows = []
+    for index, accuracy in enumerate(accuracies):
+        row = {"round": 6 * index, "sim_hours": float(index), "accuracy": accuracy, "macro_f1": accuracy - 0.05, "final": False,
+               "groups": [{"per_class_accuracy": [accuracy + 0.1, accuracy - 0.2]}]}
+        if held_out is not None:
+            row["held_out_accuracy"] = held_out
+        rows.append(row)
+    (path / "eval.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (path / "summary.json").write_text(json.dumps({"status": status, "wall_s_per_round": 1.25}))
+    (path / "run_meta.json").write_text(json.dumps({"status": status, "wall_s": 180.0}))
+    (path / "config.json").write_text(json.dumps({"classes": list(classes), "land_source": "global_land_mask",
+                                                  "trace_sha256": R.EXPECTED["trace_sha256"]["global_land_mask"],
+                                                  "partition_sha256": R.EXPECTED["partition_sha256"]["t2-base-s42"]}))
+
+
+def test_report_reads_run_directories_and_says_what_did_not_run(tmp_path):
+    runs = (S.Run("a", "t2", "revised"), S.Run("b", "t2", "backbone"), S.Run("c", "t2", "ideal"),
+            S.Run("lr1", "t2", "backbone", server_lr=1.0), S.Run("lr3", "t2", "backbone", server_lr=3.0))
+    session = S.Session("test", "测试", runs, (S.Tuning("t2", "backbone", ((1.0, "lr1"), (3.0, "lr3"))),),
+                        (S.Question("a 比 b 好吗？", (("a", "b"), ("a", "c"))),))
+    write_run(tmp_path, "a", [0.1, 0.5, 0.92, 0.95, 0.96])
+    write_run(tmp_path, "b", [0.1, 0.4, 0.70, 0.78, 0.80])
+    write_run(tmp_path, "lr1", [0.1, 0.5, 0.60, 0.70])
+    write_run(tmp_path, "lr3", [0.1, 0.5, 0.80, 0.85])
+    data = R.collect(session, tmp_path)
+    a = data["runs"]["a"]
+    assert a["final"] == 0.96 and a["last3"] == pytest.approx((0.92 + 0.95 + 0.96) / 3) and a["reach"] == {0.8: 2.0, 0.9: 2.0, 0.95: 3.0}
+    assert a["worst"] == (pytest.approx(0.76), "B") and a["inputs"] == {"trace": True, "partition": True}
+    assert data["runs"]["c"]["status"] == "NOT RUN" and data["tunings"][0]["selected"] == 3.0
+    text = R.render(data)
+    assert "修订后的方法 94.3% 对 只让强星训练 76.0%" in text and "+18.3 个点" in text
+    assert "`a` 对 `c`：未运行（c 没有结果）" in text and "## 6 没有运行的" in text and "`c`" in text.split("## 6 没有运行的")[1]
+    assert "| EuroSAT | 只让强星训练 | 60.0 | 71.7 |" in text and "4 次运行记录了轨迹和划分的哈希：4 次" in text
+
+
+# --- the launcher -----------------------------------------------------------------------------------------------------
+
+def test_resources_let_one_run_create_a_shared_file_first():
+    first, same, other = S.Run("x", "t2", "backbone"), S.Run("y", "t2", "revised"), S.Run("z", "t2", "revised", zonly=True)
+    resources = L.Resources()
+    assert resources.free(first)
+    resources.take(first)
+    assert not resources.free(same) and not resources.free(other)   # the trace is still being made
+    resources.created(first)
+    assert resources.free(same) and resources.free(other)
+    resources.take(other)
+    assert not resources.free(S.Run("w", "t2", "ideal", zonly=True)) and resources.free(S.Run("v", "t2", "ideal"))
+    resources.release("z")
+    assert resources.free(S.Run("w", "t2", "ideal", zonly=True))
+
+
+def test_arguments_reach_the_configuration_unchanged(tmp_path):
+    run = S.Run("p", "t2", "revised_fixed90", seed=43, hours=12.0, server_lr=3.0, zonly=True, head_rows=True, pi_b=0.1)
+    cfg = parse_sat_config(L.argv_for(run, tmp_path / "out", {"cache_dir": str(tmp_path), "device": "cpu"}))
+    assert (cfg.method, cfg.variant, cfg.seed, cfg.hours, cfg.server_lr, cfg.pi["B"], cfg.pi["H"], cfg.output) == \
+        ("m7", "zonly,fo_mean,line,mom90,head_rows", 43, 12.0, 3.0, 0.1, 0.125, str(tmp_path / "out"))
+
+
+def test_launcher_runs_in_process_what_the_command_line_runs(tmp_path):
+    """Four tiny runs on two CPU workers (two runs each), then the same runs from the command line: bit for bit the
+    same final parameters. Launched again, the completed runs are reused and an interrupted one is started again."""
+    runs = (S.Run("t2-a", "t2", "revised", hours=0.5), S.Run("t2-b", "t2", "backbone_mom90", hours=0.5),
+            S.Run("t2z-c", "t2", "ideal", hours=0.5, zonly=True, head_rows=True), S.Run("t1-d", "t1", "revised", hours=0.5))
+    session = S.Session("tiny", "tiny", runs)
+    root = tmp_path / "session"
+    args = Namespace(root=root, cache_dir=tmp_path / "cache", device="cpu", gpus=1, per_gpu=2, threads=2, only=None, tiny=True)
+    assert L.launch(args, session) == 0
+    record = json.loads((root / "session.json").read_text())
+    assert record["finished_at"] and set(record["runs"]) == {run.label for run in runs}
+    assert all(item["status"] == "COMPLETED" for item in record["runs"].values()) and len(record["workers"]) == 2
+    assert {item["worker"] for item in record["runs"].values()} <= {0, 1}   # four runs on two workers: some ran after another
+    for run in runs:
+        meta = json.loads((root / "runs" / run.label / "run_meta.json").read_text())
+        argv = meta["command"][4:]
+        argv[argv.index("--output") + 1] = str(tmp_path / "cli" / run.label)
+        done = subprocess.run([sys.executable, "-m", "ho_fl.sat.cli", "train", *argv], cwd=REPO, env={**tree_environment(REPO), "OMP_NUM_THREADS": "2"},
+                              capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr[-2000:]
+        here = json.loads((root / "runs" / run.label / "summary.json").read_text())
+        there = json.loads((tmp_path / "cli" / run.label / "summary.json").read_text())
+        assert here["final_parameter_sha256"] == there["final_parameter_sha256"], run.label
+    # The shared files now exist, so a later launch need not wait for any run to create them.
+    for run in runs:
+        meta = json.loads((root / "runs" / run.label / "run_meta.json").read_text())
+        assert L.existing_resources(run, parse_sat_config(meta["command"][4:])) == set(run.resources())
+    # Again: nothing to do but the run whose directory looks interrupted, which is moved aside and run again.
+    (root / "runs" / "t2-a" / "summary.json").unlink()
+    assert L.launch(args, session) == 0
+    record = json.loads((root / "session.json").read_text())
+    assert sorted(record["reused"]) == ["t1-d", "t2-b", "t2z-c"] and list(record["runs"]) == ["t2-a"] and len(record["stale"]) == 1
+    text = L.write_report(session, root)
+    assert "运行 4/4 完成" in text and (root / "report.md").exists()

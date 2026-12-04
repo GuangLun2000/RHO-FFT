@@ -8,6 +8,7 @@ the pipeline script that runs it. Results go to `outputs/sat/` (or the `--root` 
 | --- | --- | --- |
 | `e0/` | Gate G0: correctness, memory, cost, first learning signals, alignment with HO-FL (measurement session run on 2026-11-25) | run |
 | `e0/`, stage `study` | The method study that followed it: the full method under its variants, eleven day-long runs on EuroSAT (`docs/reports/P-S4.md`) | ready to run on Colab |
+| `hpc/` | Sessions on the Cambridge HPC (Zenith, 8 GPUs at once): server-step selection, the controls of the step-length search, the rule for the head rows, then the main comparison with three seeds | code ready, not run |
 | `e1/` ... `e4/` | Main comparison, contributions, faults, topology | follow after gate G0 |
 
 ## How a Colab session works

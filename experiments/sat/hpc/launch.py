@@ -1,0 +1,379 @@
+#!/usr/bin/env python
+"""Many satellite training runs at once on one node: a few long-lived workers per GPU, each running one run after
+another.
+
+    python experiments/sat/hpc/launch.py plan   --session hpc1 [--gpus 8 --per-gpu 3] [--tuned-from <hpc1 root>]
+    python experiments/sat/hpc/launch.py run    --session hpc1 --root <root> --cache-dir <cache> [--gpus 8] [--per-gpu 3]
+                                                [--only label,label] [--tiny] [--tuned-from <hpc1 root>]
+    python experiments/sat/hpc/launch.py report --session hpc1 --root <root> [--tuned-from <hpc1 root>]
+
+Why it works this way (measured on Zenith on 2026-12-04, job 42521190): a run of the method study keeps one MI355X
+busy for 2 to 4 minutes and uses a few GB of its 288, while a fresh Python process needed 3.5 to 5.5 minutes to
+import the ROCm build of torch from the project storage. So the runs of a session do not each get a process: every
+GPU gets ``--per-gpu`` worker processes (``hpc_worker.py``) that import torch once and then run one training run after
+another in-process, exactly as ``python -m ho_fl.sat.cli train`` would (the same options, the same function, the same
+files). Different runs go to different GPUs and several share one; nothing waits but for a free worker.
+
+Rules the launcher keeps:
+
+- A run's result does not depend on the worker or on what ran before it in the same process: every run loads its
+  model with its own seed and all randomness comes from ``stable_seed`` (a CPU test compares an in-process run with
+  the command line, bit for bit).
+- Files that the first run of a kind creates and the others read (the trace, the prepared data of a task, the
+  partition of a split and seed: ``Run.resources``) are created by one run before others that need them start; two
+  processes writing one cache file at once could corrupt it.
+- A run that completed under the same root is reused; a directory left by an interrupted attempt is moved to
+  ``_stale/`` (kept and reported) and the run starts again.
+- The longest runs start first, so the session ends with short runs filling the GPUs.
+- A worker that dies takes its current run with it (reported as failed) and is replaced, at most three times per slot.
+
+The job page shows a line whenever a run starts or ends and a status line every minute; each run's own output (a line
+per round) goes to ``logs/<label>.log``. At the end the launcher writes ``session.json`` and the report
+(``report.py``).
+"""
+import argparse
+import json
+import multiprocessing as mp
+import os
+import queue
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+for path in (str(HERE), str(REPO)):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+import hpc_worker  # noqa: E402
+import report as R  # noqa: E402
+import sessions as S  # noqa: E402
+
+FINISHED = ("COMPLETED", "DIVERGED")
+RESTARTS = 3
+STATUS_EVERY_S = 60.0
+CONTENTION = 1.5   # how much slower a run is assumed to be next to others on its GPU, until runs have ended
+
+
+def say(text):
+    print(f"[{time.strftime('%H:%M:%S')}] {text}", flush=True)
+
+
+def stamp():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def minutes(seconds):
+    seconds = max(0, int(seconds))
+    return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}" if seconds >= 3600 else f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def build_session(name, tuned_from=None):
+    if name == "hpc2":
+        if tuned_from is None:
+            raise SystemExit("hpc2 takes its server steps from hpc1: give --tuned-from <root of the hpc1 session>")
+        return S.hpc2(R.steps_from(tuned_from))
+    return S.SESSIONS[name]()
+
+
+def argv_for(run, output, base):
+    """The command-line options of ``python -m ho_fl.sat.cli train`` for ``run`` (``base``: cache, device, assets)."""
+    fields = {**run.fields(), **base, "output": str(output)}
+    argv = []
+    for key, value in fields.items():
+        flag = key.replace("_", "-")
+        if isinstance(value, bool):
+            argv.append(f"--{flag}" if value else f"--no-{flag}")
+        elif isinstance(value, (dict, list)):
+            argv += [f"--{flag}", json.dumps(value, sort_keys=True)]
+        else:
+            argv += [f"--{flag}", str(value)]
+    return argv
+
+
+def default_gpus():
+    for name in ("SLURM_GPUS_ON_NODE",):
+        if os.environ.get(name, "").isdigit():
+            return int(os.environ[name])
+    for name in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
+        if os.environ.get(name):
+            return len([part for part in os.environ[name].split(",") if part.strip()])
+    return 1
+
+
+def git_commit():
+    try:
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, timeout=30).stdout.strip()
+        dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=REPO, capture_output=True, text=True, timeout=30).stdout.strip())
+        return head + ("-dirty" if dirty else "") if head else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+class Resources:
+    """Which shared files exist (``ready``) and which run is creating one (``holder``)."""
+
+    def __init__(self):
+        self.ready, self.holder = set(), {}
+
+    def free(self, run):
+        return all(name in self.ready or name not in self.holder for name in run.resources())
+
+    def take(self, run):
+        for name in run.resources():
+            if name not in self.ready:
+                self.holder[name] = run.label
+
+    def created(self, run):
+        for name in run.resources():
+            self.ready.add(name)
+            self.holder.pop(name, None)
+
+    def release(self, label):
+        for name in [name for name, holder in self.holder.items() if holder == label]:
+            del self.holder[name]
+
+
+def existing_resources(run, cfg):
+    """The shared files of ``run`` (``Run.resources``) that are already in the cache: nobody has to create them."""
+    from ho_fl.sat.datasets import data_dir
+
+    cache, spec = Path(cfg.cache_dir), cfg.spec
+    if spec.kind == "text":
+        prepared = [data_dir(cache, "humaid", cfg.tiny) / "data.json",
+                    cache / "sat" / "tokens" / f"humaid{'-tiny' if cfg.tiny else ''}-{spec.model}-len{spec.max_length}.json"]
+    else:
+        prepared = [data_dir(cache, "eurosat", cfg.tiny) / "meta.json"]
+    files = dict(zip(run.resources(), ([Path(cfg.trace_dir) / "meta.json"], prepared, [Path(cfg.manifest_path)])))
+    return {name for name, paths in files.items() if all(path.exists() for path in paths)}
+
+
+def plan(session, gpus, per_gpu):
+    total = sum(run.expected_minutes() for run in session.runs)
+    say(f"session {session.name}: {session.title}")
+    for run in sorted(session.runs, key=lambda run: (-run.expected_minutes(), run.label)):
+        print(f"  {run.label:44s} {run.expected_minutes():6.1f} min   {run.describe()}")
+    slots = max(1, gpus * per_gpu)
+    longest = max(run.expected_minutes() for run in session.runs) * CONTENTION
+    wall = max(longest, total * CONTENTION / slots)
+    say(f"{len(session.runs)} runs, {total / 60:.1f} hours if each ran alone on a GPU; on {gpus} GPU(s) with {per_gpu} runs each "
+        f"about {wall:.0f} minutes, {wall / 60 * gpus:.1f} GPU-hours (an estimate: {CONTENTION:g}x slower next to other runs)")
+
+
+def launch(args, session):
+    root = args.root.resolve()
+    for name in ("runs", "logs"):
+        (root / name).mkdir(parents=True, exist_ok=True)
+    runs = [run for run in session.runs if not args.only or run.label in args.only]
+    unknown = sorted(set(args.only or ()) - {run.label for run in session.runs})
+    if unknown:
+        raise SystemExit(f"not runs of {session.name}: {', '.join(unknown)}")
+    device = "cpu" if args.tiny else args.device
+    if args.tiny:
+        sys.path.insert(0, str(REPO))
+        from ho_fl.sat.testing import build_tiny_assets
+        assets = build_tiny_assets(root / "_tiny")
+        base = lambda task: {**assets[task], "device": "cpu"}   # noqa: E731
+    else:
+        base = lambda task: {"cache_dir": str(args.cache_dir.resolve()), "device": device}   # noqa: E731
+    # Every configuration is checked before anything starts (pure: nothing is loaded).
+    from ho_fl.sat.config import parse_sat_config
+    argvs, existing = {}, set()
+    for run in runs:
+        argvs[run.label] = argv_for(run, root / "runs" / run.label, base(run.task))
+        existing |= existing_resources(run, parse_sat_config(argvs[run.label]))
+    gpus = 1 if device == "cpu" else args.gpus
+    record = {"session": session.name, "title": session.title, "root": str(root), "commit": git_commit(), "gpus": gpus, "per_gpu": args.per_gpu,
+              "device": device, "tiny": args.tiny, "started_at": stamp(), "finished_at": None, "workers": {}, "runs": {}, "reused": [], "stale": [],
+              "tails": {}, "environment": {}}
+    resources, todo = Resources(), []
+    resources.ready |= existing
+    for run in runs:
+        output = root / "runs" / run.label
+        summary = R.read_json(output / "summary.json") or {}
+        if summary.get("status") in FINISHED:
+            record["reused"].append(run.label)
+            resources.created(run)
+            continue
+        if output.exists() and any(output.iterdir()):
+            stale = root / "_stale" / f"{run.label}-{time.strftime('%Y%m%dT%H%M%S')}"
+            stale.parent.mkdir(exist_ok=True)
+            shutil.move(str(output), str(stale))
+            record["stale"].append(str(stale.relative_to(root)))
+        todo.append(run)
+    todo.sort(key=lambda run: (-run.expected_minutes(), run.label))
+    expected = {run.label: run.expected_minutes() for run in todo}
+    say(f"session {session.name}: {len(todo)} runs to do, {len(record['reused'])} reused, {len(record['stale'])} interrupted earlier (kept in _stale/); "
+        f"{gpus} GPU(s) x {args.per_gpu} workers on {device}; root {root}")
+
+    def save():
+        (root / "session.json").write_text(json.dumps(record, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    started = time.perf_counter()
+
+    def stop(signum, frame):   # Slurm ends the job: leave a record that says so
+        record["finished_at"], record["stopped"] = stamp(), signal.Signals(signum).name
+        record["wall_s"] = time.perf_counter() - started
+        save()
+        raise SystemExit(128 + signum)
+
+    previous_handler = signal.signal(signal.SIGTERM, stop)
+    save()
+    context = mp.get_context("spawn")
+    outbox = context.Queue()
+    slots = [gpu for _ in range(args.per_gpu) for gpu in range(gpus)]   # slot -> GPU, spread over the GPUs first
+    workers, restarts = {}, {slot: 0 for slot in range(len(slots))}
+
+    def start(slot):
+        inbox = context.Queue()
+        process = context.Process(target=hpc_worker.serve, args=(slot, slots[slot], device, args.threads, inbox, outbox), daemon=True)
+        process.start()
+        workers[slot] = {"process": process, "inbox": inbox, "ready": False, "busy": None, "since": None}
+
+    if todo:
+        for slot in range(len(slots)):
+            start(slot)
+    running, done, ratios, last_status = {}, [], [], time.perf_counter()
+    by_label = {run.label: run for run in todo}
+
+    def finish(label, meta):
+        if label in done:   # reported by the worker and found dead with it: once is enough
+            return
+        run = by_label[label]
+        running.pop(label, None)
+        resources.release(label)
+        if (root / "runs" / label / "config.json").exists():
+            resources.created(run)
+        record["runs"][label] = {key: meta.get(key) for key in ("status", "error", "wall_s", "started_at", "finished_at", "worker", "gpu")}
+        if meta.get("status") in FINISHED:
+            ratios.append(meta["wall_s"] / 60 / max(expected[label], 1e-6))
+        else:
+            log = root / "logs" / f"{label}.log"
+            record["tails"][label] = log.read_text(errors="replace").splitlines()[-15:] if log.exists() else []
+        done.append(label)
+        summary = R.read_json(root / "runs" / label / "summary.json") or {}
+        accuracy = (summary.get("last_evaluation") or {}).get("accuracy")
+        say(f"END   {label}: {meta.get('status')}" + (f", accuracy {100 * accuracy:.2f}%" if accuracy is not None else "")
+            + f", {minutes(meta.get('wall_s') or 0)} on GPU {meta.get('gpu')} ({len(done)}/{len(by_label)} done)")
+        save()
+
+    def handle(message):
+        if message[0] == "hello":
+            _, slot, info = message
+            if slot in workers:
+                workers[slot]["ready"] = True
+            record["workers"][str(slot)] = info
+            record["environment"] = record["environment"] or {"torch": info["torch"], "gpu": info["device_name"], "hip": info["hip"], "cuda": info["cuda"]}
+            if len(record["workers"]) == len(slots):
+                say(f"all {len(slots)} workers ready; importing torch took {statistics.median(w['import_s'] for w in record['workers'].values()):.0f} s (median); "
+                    f"torch {info['torch']}, {info['device_name']}")
+        elif message[0] == "done":
+            _, slot, label, meta = message
+            if slot in workers:
+                workers[slot]["busy"] = None
+            finish(label, meta)
+
+    def drain():
+        while True:
+            try:
+                handle(outbox.get_nowait())
+            except queue.Empty:
+                return
+
+    while todo or running:
+        drain()   # what the workers said comes first: a run that ended is not mistaken for one lost with its worker
+        for slot, worker in list(workers.items()):
+            if not worker["process"].is_alive():   # a worker died: its run failed with it
+                label = worker["busy"]
+                if label:
+                    finish(label, {"status": "FAILED", "error": f"worker process exited with code {worker['process'].exitcode}", "wall_s": time.perf_counter() - worker["since"],
+                                   "worker": slot, "gpu": slots[slot]})
+                del workers[slot]
+                if restarts[slot] < RESTARTS and (todo or running):
+                    restarts[slot] += 1
+                    say(f"worker {slot} on GPU {slots[slot]} exited (code {worker['process'].exitcode}); starting it again ({restarts[slot]}/{RESTARTS})")
+                    start(slot)
+        if not workers:
+            say("no worker is left: the remaining runs are not started")
+            break
+        for label in list(running):   # a run that has written its configuration has created the shared files it needed
+            if (root / "runs" / label / "config.json").exists():
+                resources.created(by_label[label])
+        for slot, worker in workers.items():
+            if worker["ready"] and worker["busy"] is None:
+                run = next((run for run in todo if resources.free(run)), None)
+                if run is None:
+                    break
+                todo.remove(run)
+                resources.take(run)
+                worker["busy"], worker["since"] = run.label, time.perf_counter()
+                running[run.label] = slot
+                worker["inbox"].put((run.label, argvs[run.label], str(root / "runs" / run.label), str(root / "logs" / f"{run.label}.log")))
+                say(f"START {run.label} on GPU {slots[slot]} (worker {slot}): {run.describe()}")
+        try:
+            handle(outbox.get(timeout=5))
+        except queue.Empty:
+            pass
+        if time.perf_counter() - last_status >= STATUS_EVERY_S:
+            last_status = time.perf_counter()
+            factor = statistics.median(ratios) if ratios else CONTENTION
+            left = sum(expected[label] for label in [run.label for run in todo]) + sum(
+                max(0.0, expected[label] - (time.perf_counter() - workers[slot]["since"]) / 60 / factor) for label, slot in running.items() if slot in workers)
+            eta = left * factor / max(1, len(workers))
+            say(f"STATUS {len(done)}/{len(by_label)} done, {len(running)} running, {len(todo)} queued; "
+                f"{minutes(time.perf_counter() - started)} elapsed, about {minutes(60 * eta)} left")
+    for worker in workers.values():
+        worker["inbox"].put(None)
+    for worker in workers.values():
+        worker["process"].join(timeout=60)
+        if worker["process"].is_alive():
+            worker["process"].terminate()
+    record["finished_at"], record["wall_s"] = stamp(), time.perf_counter() - started
+    save()
+    signal.signal(signal.SIGTERM, previous_handler)
+    failed = [label for label in done if record["runs"][label]["status"] not in FINISHED]
+    say(f"session {session.name} over in {minutes(record['wall_s'])}: {len(done) - len(failed)} finished, {len(failed)} failed"
+        + (f" ({', '.join(failed)})" if failed else "") + f", {len(todo)} not started")
+    return 1 if failed or todo else 0
+
+
+def write_report(session, root):
+    data = R.collect(session, root)
+    text = R.render(data)
+    (root / "report.md").write_text(text + "\n", encoding="utf-8")
+    (root / "report.json").write_text(json.dumps(data, indent=1, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
+    return text
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=("plan", "run", "report"))
+    parser.add_argument("--session", required=True, choices=sorted(S.SESSIONS))
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--cache-dir", type=Path, default=REPO / "cache")
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--gpus", type=int, default=default_gpus())
+    parser.add_argument("--per-gpu", type=int, default=3, help="worker processes per GPU: runs that share one GPU at a time")
+    parser.add_argument("--threads", type=int, default=4, help="CPU threads of one worker")
+    parser.add_argument("--only", type=lambda text: [part for part in text.split(",") if part], help="comma-separated run labels")
+    parser.add_argument("--tiny", action="store_true", help="CPU dry run on the synthetic assets of ho_fl.sat.testing")
+    parser.add_argument("--tuned-from", type=Path, help="root of the hpc1 session (hpc2 takes its server steps from it)")
+    args = parser.parse_args(argv)
+    session = build_session(args.session, args.tuned_from)
+    if args.command == "plan":
+        plan(session, args.gpus, args.per_gpu)
+        return 0
+    if args.root is None:
+        parser.error("--root is required")
+    code = launch(args, session) if args.command == "run" else 0
+    print(write_report(session, args.root.resolve()), flush=True)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

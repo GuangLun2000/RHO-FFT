@@ -1,0 +1,66 @@
+# HPC sessions (Cambridge Zenith, AMD MI355X)
+
+Many training runs at once on one node. Each GPU gets a few long-lived worker processes. A worker imports torch once
+and then runs one training run after another, so different runs use different GPUs at the same time. On Zenith a
+fresh Python process took 3.5 to 5.5 minutes to import the ROCm build of torch from the project storage, while a
+run of the method study keeps a GPU busy for only 2 to 4 minutes. Without long-lived workers, most of the GPU time
+would go to start-up.
+
+| File | Role |
+| --- | --- |
+| `sessions.py` | What a session runs, as data: runs, server-step selections, the questions that pairs of runs answer |
+| `launch.py` | `plan` (runs and estimated cost), `run` (the workers, the queue, `session.json`, then the report), `report` |
+| `hpc_worker.py` | One worker: runs a run in-process exactly as `python -m ho_fl.sat.cli train` would |
+| `report.py` | The Chinese report for the research lead, built from the run directories alone (`report.md`, `report.json`) |
+| `prefetch.py` | Downloads the pinned data and models on a login node (compute nodes are offline) |
+| `zenith.sbatch` | The Slurm job: one Zenith node, 8 GPUs, 3 runs per GPU |
+
+## Sessions
+
+- `hpc1`, 62 runs:
+  - the server step of every configuration on both tasks (1, 3, 10 and 30; 12 simulated hours, validation split);
+  - the controls that the claim about the step-length search needs: the step measured by the backbone satellites
+    instead, and a fixed coefficient instead of the measured one;
+  - the rule for the rows of the head, on the split in which River is held by forward-only satellites alone and on
+    the usual split.
+- `hpc2`: the main configurations with their selected steps, three seeds, test split, plus the backbone satellites
+  made scarcer. It needs `--tuned-from <hpc1 root>` and the research lead's decision on the head rule
+  (`HEAD_ROWS_FOR_ALL` in `sessions.py`).
+
+`python experiments/sat/hpc/launch.py plan --session hpc1 --gpus 8 --per-gpu 3` lists the runs and estimates the
+wall time and GPU-hours. The estimate assumes that sharing a GPU makes each run 1.5x slower; that factor has not been
+measured yet.
+
+## How a session runs
+
+1. **Code.** Commit locally. Then bring the commit to the code directory on the server, either by pushing to GitHub
+   and running `git pull` there, or by rsyncing the committed tree. Either way, every run records the commit.
+2. **Data.** Once per task, on the login node:
+   `python experiments/sat/hpc/prefetch.py --cache-dir <cache> --tasks t1,t2`.
+3. **Job.**
+   ```
+   sbatch --export=SESSION=hpc1,RUN=<root>,CODE=<code> --time=02:00:00 --output=<logs>/%x-%j.out experiments/sat/hpc/zenith.sbatch
+   ```
+   Ask the research lead before a job of more than 4 GPU-hours. A whole node is 8 GPU-hours per hour.
+4. **Following it.** The job log shows a line when a run starts or ends and a status line every minute. Each run's
+   own output, a line per round, is in `<root>/logs/<label>.log`.
+5. **Results.** `<root>/report.md` is written at the end of the job. `report.py` (or `launch.py report`) rebuilds it
+   at any time from the run directories. Copy the root back into `colab_results_feedback/` and update the milestone
+   report from it.
+
+Restarting a job with the same root reuses the completed runs. A directory left by an interrupted run is moved to
+`_stale/` and that run starts again.
+
+## What is guaranteed, and how it is checked
+
+Each guarantee has a CPU test in `tests/sat/test_sat_hpc.py`.
+
+- **An in-process run equals the command line.** Four tiny runs on two workers are compared with the same runs
+  started from `python -m ho_fl.sat.cli train`, and their final parameters are bitwise identical. The runs include
+  the text task, a fixed coefficient and the head rule.
+- **Shared cache files are created by one run first.** Several runs read the same trace, the same prepared data of a
+  task and the same partition of a split and seed. One run creates such a file before the others that need it
+  start.
+- **The server step follows the selection rule of the brief.** The rule is in section 10.2 of the brief, and runs
+  that did not complete take no part.
+- **A run that did not run is reported as "未运行".**
