@@ -163,6 +163,11 @@ def build_session(name, tuned_from=None):
             raise SystemExit("hpc38 reads the grids of hpc2, hpc4, hpc26, hpc28 and hpc32: give --tuned-from <hpc2>+<hpc4>+<hpc26>+<hpc28>+<hpc32 root>")
         roots = str(tuned_from).split("+")
         return S.hpc38(R.steps_of_five(roots), R.steps_of_five(roots, "day"))
+    if name == "hpc39":
+        if not tuned_from or str(tuned_from).count("+") != 1:
+            raise SystemExit("hpc39 takes its server steps from hpc2 and hpc28: give --tuned-from <hpc2 root>+<hpc28 root>")
+        roots = str(tuned_from).split("+")
+        return S.hpc39({**R.steps_from(roots[0], S.hpc2()), **R.steps_from(roots[1], S.hpc28())})
     if name == "hpc23":
         if tuned_from is None:
             raise SystemExit("hpc23 takes its server steps from hpc4 and hpc13: give --tuned-from <hpc4 root>+<hpc13 root>")

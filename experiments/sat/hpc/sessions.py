@@ -1702,8 +1702,41 @@ def hpc38(steps, day_steps):
     return Session("hpc38", "按全天平均选步长：HumAID 和 RESISC45（不加分类头平均）", tuple(runs), (), (), notes)
 
 
+# --- hpc39: the cells of the main comparison still missing a served reading (2026-12-05) --------------------------------
+
+
+def hpc39(steps):
+    """The runs that complete the main comparison read through the served average (hpc30, hpc34, hpc35, hpc36 and hpc38
+    hold the rest): hybrid by node on EuroSAT (usual data, five seeds; spreads 0.1 and 0.5, seeds 42 to 44), the backbone
+    and the ideal on EuroSAT and HumAID with the usual data (seeds 45 and 46). Test split, one simulated day, at the
+    brief's steps (``steps``: hpc2's, hpc28's)."""
+    needed = [("t2", "per_node_all"), ("t2", "backbone"), ("t2", "ideal"), ("t1", "backbone"), ("t1", "ideal")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc2's and hpc28's roots")
+    runs = []
+
+    def add(task, config, seed, alpha=None):
+        label = run_label(task, config, seed=seed) + (f"-sa{alpha:g}" if alpha is not None else "")
+        runs.append(Run(label, task, config, seed=seed, eval_split="test", satellite_alpha=alpha, server_lr=steps[task, SERVED_OF[config]]))
+
+    for seed in SEEDS:
+        add("t2", "per_node_all_avg", seed)
+    for alpha in (0.1, 0.5):
+        for seed in SEEDS[:3]:
+            add("t2", "per_node_all_avg", seed, alpha)
+    for task in ("t2", "t1"):
+        for config in ("backbone_avg", "ideal_avg"):
+            for seed in SEEDS[3:]:
+                add(task, config, seed)
+    notes = ("测试集，24 个仿真小时；每次运行同时评估复本和卫星提供的平均模型。补齐主表里平均模型读数还缺的格子：",
+             "EuroSAT 上按节点混合（HO-FL 的规则加步长搜索，hpc28 选的步长；常规数据五个种子，面内差异 0.1、0.5 的种子 42 到 44），"
+             "EuroSAT 和 HumAID 常规数据上只让强星训练、理想中心化的种子 45、46（hpc2 选的步长）。")
+    return Session("hpc39", "主表的平均模型读数补齐", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
-            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38}
+            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39}
