@@ -760,6 +760,11 @@ def test_ground_server_uses_only_planes_that_see_a_station(make):
     assert all(row["cut"] == {"B": 0, "H": 6, "Z": 12}[row["kind"]] for row in ledger)   # the fixed cuts of HO-FL
     _, filled, _ = ledger_of("fill")
     assert len(filled) > len(ledger) and {(row["round"], row["sid"]) for row in ledger} <= {(row["round"], row["sid"]) for row in filled}
+    # The revised aggregation on the ground server (the control that separates the ground from the aggregation rule):
+    # the same participants and cuts, the first-order mean over the senders, and the search of the forward-only ones.
+    _, revised, revised_rounds = ledger_of("fo_mean,line")
+    assert {(row["round"], row["sid"], row["cut"]) for row in revised} == {(row["round"], row["sid"], row["cut"]) for row in ledger}
+    assert any(row.get("search") for row in revised_rounds) and not any(row.get("search") for row in rounds)
     with pytest.raises(ValueError):
         resolve("m7", ["fill"])
 

@@ -49,6 +49,9 @@ CONFIGS = {
     # 2026-12-05 (hpc7): a fixed momentum that the forward-only satellites' probes switch off for a round when they say uphill.
     "revised_restart90": ("m7", "fo_mean,line,mom90,restart", "修订后的方法，每轮加 0.9 个上一轮的更新、推理芯片卫星测到上坡时这一轮不加（重启）"),
     "revised_trend": ("m7", "fo_mean,line,trend", "修订后的方法，推理芯片卫星沿过去各轮更新的平均方向测步长"),
+    # 2026-12-05 (hpc19): the ground server with the revised aggregation. Its cuts are HO-FL's fixed ones, the same as the
+    # static version's, so against the static version it differs only in the exchange (ground station or laser ring).
+    "ground_revised": ("m1", "fo_mean,line", "地面服务器版，用修订后的聚合和步长搜索（1 个地面站）"),
 }
 GROUND_THREE = ["cambridge", "punta_arenas", "hartebeesthoek"]   # the three stations of config.GROUND_STATIONS
 
@@ -850,6 +853,74 @@ def hpc18(steps):
     return Session("hpc18", "RESISC45：分界随轨道调整，在数据差异大和强星稀缺时值多少", tuple(runs), (), (), notes)
 
 
+# --- hpc19 and hpc20: what the ground costs apart from the aggregation rule; scarce backbone satellites on EuroSAT ----------
+GROUND_REVISED_T3 = tuple("ground_revised" + rows + gs for gs in ("", "+3gs") for rows in ("", "+hr"))   # the step keys
+SCARCE_RETUNE_T2 = ("backbone", "per_node", "revised", "revised_nosearch", "revised_trend")
+
+
+def hpc19():
+    """(a) The server step of the ground server with the revised aggregation (first-order mean over the senders and
+    the search; HO-FL's fixed cuts, which are the static version's) on RESISC45, one station and three, with and
+    without the head rule. Against ground-server HO-FL it measures the aggregation rule; against the static version in
+    orbit it measures the ground itself (which planes can take part and how the model travels). (b) The server step
+    again for scarce backbone satellites on EuroSAT (invitation probability 0.1 and 0.05), as hpc13 did on RESISC45:
+    hpc3 ran them at the usual probability's steps and every method swung. 12 simulated hours, seed 42, validation,
+    steps 1 to 100."""
+    runs, tunings = [], []
+    for gs3 in (False, True):
+        for rows in (False, True):
+            labels = []
+            for step in STEPS_WIDE:
+                runs.append(Run(run_label("t3", "ground_revised", head_rows=rows, server_lr=step, prefix="tune-", gs3=gs3), "t3", "ground_revised",
+                                hours=TUNE_HOURS, server_lr=step, head_rows=rows, gs3=gs3))
+                labels.append((step, runs[-1].label))
+            tunings.append(Tuning("t3", "ground_revised" + ("+hr" if rows else "") + ("+3gs" if gs3 else ""), tuple(labels)))
+    for pi_b in SCARCE_TUNED:
+        for config in SCARCE_RETUNE_T2:
+            labels = []
+            for step in STEPS_WIDE:
+                runs.append(Run(run_label("t2", config, pi_b=pi_b, server_lr=step, prefix="tune-"), "t2", config, hours=TUNE_HOURS, server_lr=step,
+                                pi_b=pi_b))
+                labels.append((step, runs[-1].label))
+            tunings.append(Tuning("t2", f"{config}+pib{pi_b:g}", tuple(labels)))
+    notes = ("地面服务器换成修订后的聚合（一阶按送来的人数平均、推理芯片卫星测步长；分界和 HO-FL、静态版一样固定）：RESISC45 上选步长，"
+             "1 个和 3 个地面站，分类头按类别平均与否。和地面服务器版 HO-FL 比，差的是聚合规则；和在轨的静态版比，差的只是地面站本身。",
+             "EuroSAT，强星受邀概率 0.1 和 0.05（常规 0.5）：只让强星训练、按节点混合、修订后的方法、不测步长、沿平均方向测步长各自重新选步长，"
+             "和 hpc13 在 RESISC45 上做的一样。",
+             "都是 12 个仿真小时、验证集、种子 42，步长 1 到 100，规则与 hpc2、hpc4 相同。")
+    return Session("hpc19", "地面站本身的代价；EuroSAT 强星变少时重新选步长", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc20(steps):
+    """The runs hpc19 selected steps for: the ground server with the revised aggregation on RESISC45 with the main
+    table's five seeds, and scarce backbone satellites on EuroSAT with hpc3's three seeds, test split, one simulated
+    day. ``steps``: hpc19's."""
+    keys = [("t3", key) for key in GROUND_REVISED_T3] + [("t2", f"{config}+pib{pi_b:g}") for pi_b in SCARCE_TUNED for config in SCARCE_RETUNE_T2]
+    missing = [key for key in keys if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc19 and read its report first")
+    runs = [Run(run_label("t3", "ground_revised", head_rows=rows, seed=seed, gs3=gs3), "t3", "ground_revised", seed=seed, eval_split="test",
+                head_rows=rows, gs3=gs3, server_lr=steps["t3", "ground_revised" + ("+hr" if rows else "") + ("+3gs" if gs3 else "")])
+            for gs3 in (False, True) for rows in (False, True) for seed in SEEDS]
+    labels, contrasts = {}, []
+    for pi_b in SCARCE_TUNED:
+        for config in SCARCE_RETUNE_T2:
+            for seed in SEEDS[:3]:
+                label = run_label("t2", config, pi_b=pi_b, seed=seed) + "-retuned"
+                runs.append(Run(label, "t2", config, seed=seed, server_lr=steps["t2", f"{config}+pib{pi_b:g}"], eval_split="test", pi_b=pi_b))
+                labels[config, pi_b, seed] = label
+    for pi_b in SCARCE_TUNED:
+        for ours, other in (("revised", "backbone"), ("revised", "per_node"), ("revised", "revised_nosearch"), ("revised_trend", "revised"),
+                            ("revised_trend", "backbone")):
+            contrasts.append(Contrast(f"EuroSAT，强星受邀概率 {pi_b:g}，各自重新选步长：{CONFIGS[ours][2]} 对 {CONFIGS[other][2]}",
+                                      tuple((seed, labels[ours, pi_b, seed], labels[other, pi_b, seed]) for seed in SEEDS[:3])))
+    notes = ("地面服务器换成修订后的聚合：RESISC45，1 个和 3 个地面站，分类头按类别平均与否，测试集，种子 42 到 46，24 个仿真小时，用 hpc19 选出的步长；"
+             "和地面服务器版 HO-FL（hpc12）、在轨的静态版和修订后的方法（hpc5、hpc8）同样的种子比较。",
+             "EuroSAT，强星受邀概率 0.1 和 0.05，测试集，24 个仿真小时，种子 42 到 44；每种配置用 hpc19 为这个概率重新选出的步长。"
+             "hpc3 用的是常规概率下选出的步长，同样的种子。")
+    return Session("hpc20", "地面站本身的代价（五个种子）；EuroSAT 强星变少、重新选步长之后", tuple(runs), (), (), notes, (), tuple(contrasts))
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
-            "hpc17": hpc17, "hpc18": hpc18}
+            "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20}
