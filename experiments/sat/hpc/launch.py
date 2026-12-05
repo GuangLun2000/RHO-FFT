@@ -233,24 +233,24 @@ def build_session(name, tuned_from=None):
             return S.hpc56({tuple(key.split("|")): value for key, value in json.loads(Path(tuned_from).read_text()).items()})
         root = Path(tuned_from)
         return S.hpc56(R.steps_of_five([str(root / name) for name in ("hpc2", "hpc4", "hpc26", "hpc28", "hpc32")]))
-    if name == "hpc55":
+    if name in ("hpc55", "hpc60"):
         if not tuned_from or "+" in str(tuned_from):
-            raise SystemExit("hpc55 takes its server steps from hpc54: give --tuned-from <root of the hpc54 session>")
+            raise SystemExit(f"{name} takes its server steps from hpc54: give --tuned-from <root of the hpc54 session>, or a JSON file of its selections")
         grids = S.hpc54()
         top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in grids.tunings}
-        return S.hpc55(steps_given(tuned_from, grids), top)
+        return S.SESSIONS[name](steps_given(tuned_from, grids), top)
     if name == "hpc58":
         if not tuned_from or "+" in str(tuned_from):
             raise SystemExit("hpc58 takes its server steps from hpc57: give --tuned-from <root of the hpc57 session>, or a JSON file of its selections")
         grids = S.hpc57()
         top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in grids.tunings}
         return S.hpc58(steps_given(tuned_from, grids), top)
-    if name == "hpc53":
+    if name in ("hpc53", "hpc59"):
         if not tuned_from or "+" in str(tuned_from):
-            raise SystemExit("hpc53 takes its server steps from hpc52: give --tuned-from <root of the hpc52 session>")
+            raise SystemExit(f"{name} takes its server steps from hpc52: give --tuned-from <root of the hpc52 session>, or a JSON file of its selections")
         grids = S.hpc52()
         top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in grids.tunings}
-        return S.hpc53(steps_given(tuned_from, grids), top)
+        return S.SESSIONS[name](steps_given(tuned_from, grids), top)
     if name == "hpc51":
         if not tuned_from or "+" in str(tuned_from):
             raise SystemExit("hpc51 reads the grids of hpc2, hpc4, hpc26, hpc28 and hpc32 and the seed-42 runs of the original baselines: "

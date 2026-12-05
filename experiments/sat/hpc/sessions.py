@@ -2292,11 +2292,12 @@ def hpc52():
     return Session("hpc52", "两倍大的星座（240 颗）：选服务器步长", tuple(runs), tuple(tunings), (), notes)
 
 
-def hpc53(steps52, top52):
+def hpc53(steps52, top52, seeds=SEEDS, name="hpc53"):
     """The test runs of hpc52's grids on the constellation of 240 satellites: test split, 24 simulated hours, seeds 42
     to 46, at the steps hpc52 selected (``steps52``: ``{(task, scale_key): step}``; ``top52``: the largest step each grid
     tried). The in-orbit configurations evaluate the served average too; where a selected step is the largest tried, one
-    more grid run a step above it, as the selection rule asks."""
+    more grid run a step above it, as the selection rule asks. hpc59 is the same on the fresh seeds 47 to 51, without
+    the grid runs (hpc53 made them)."""
     keys = [(task, scale_key(config, task == "t3")) for task in SCALE_TASKS for config, _ in SCALE_CONFIGS]
     missing = sorted(key for key in keys if key not in steps52)
     if missing:
@@ -2306,18 +2307,19 @@ def hpc53(steps52, top52):
         rows = task == "t3"
         for tuned, config in SCALE_CONFIGS:
             key = scale_key(tuned, rows)
-            for seed in SEEDS:
+            for seed in seeds:
                 runs.append(Run(run_label(task, config, head_rows=rows, seed=seed, size=SCALE_SIZE), task, config, seed=seed, eval_split="test",
                                 head_rows=rows, server_lr=steps52[task, key], scenario=SCALE))
-            if steps52[task, key] == top52[task, key]:
+            if steps52[task, key] == top52[task, key] and name == "hpc53":
                 step = NEXT_STEP[top52[task, key]]
                 runs.append(Run(run_label(task, tuned, head_rows=rows, server_lr=step, prefix="tune-", size=SCALE_SIZE), task, tuned,
                                 hours=TUNE_HOURS, server_lr=step, head_rows=rows, scenario=SCALE))
                 tunings.append(Tuning(task, key, ((step, runs[-1].label),)))
                 edge.append(f"{task} {key}: {top52[task, key]:g} -> {step:g}")
-    notes = (f"星座 {SCALE}（240 颗），测试集，24 个仿真小时，种子 42 到 46，用 hpc52 选出的步长；在轨的配置同时评估一个轨道周期的平均模型，地面服务器版只有服务器上的模型。",
-             "选出的步长是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
-    return Session("hpc53", "两倍大的星座（240 颗）：测试", tuple(runs), tuple(tunings), (), notes)
+    notes = (f"星座 {SCALE}（240 颗），测试集，24 个仿真小时，种子 {seeds[0]} 到 {seeds[-1]}，用 hpc52 选出的步长；在轨的配置同时评估一个轨道周期的平均模型，地面服务器版只有服务器上的模型。",
+             ("选出的步长是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
+             if name == "hpc53" else "没有用过的种子，和 hpc53 的五个种子合起来是十个；网格边上的续跑在 hpc53 里，这里不重复。")
+    return Session(name, "两倍大的星座（240 颗）：测试" + ("" if name == "hpc53" else "，新种子 47 到 51"), tuple(runs), tuple(tunings), (), notes)
 
 
 # --- hpc54 and hpc55: the text task on a model twice the size (2026-12-05, afternoon) --------------------------------------
@@ -2346,27 +2348,29 @@ def hpc54():
     return Session("hpc54", "更大的语言模型（SmolLM3-3B）：选服务器步长", tuple(runs), tuple(tunings), (), notes)
 
 
-def hpc55(steps54, top54):
+def hpc55(steps54, top54, seeds=SEEDS, name="hpc55"):
     """The test runs of hpc54's grids: HumAID on SmolLM3-3B, test split, 24 simulated hours, seeds 42 to 46, at the
     steps hpc54 selected (``steps54``: ``{("t4", config): step}``; ``top54``: the largest step each grid tried); the
     in-orbit configurations evaluate the served average too. Where a selected step is the largest tried, one more
-    grid run a step above it, as the selection rule asks."""
+    grid run a step above it, as the selection rule asks. hpc60 is the same on the fresh seeds 47 to 51, without the
+    grid runs (hpc55 made them)."""
     missing = sorted((LARGER, config) for config, _, _ in LARGER_CONFIGS if (LARGER, config) not in steps54)
     if missing:
         raise KeyError(f"no selected server step for {missing}: give the root of hpc54")
     runs, tunings, edge = [], [], []
     for tuned, config, _ in LARGER_CONFIGS:
         step = steps54[LARGER, tuned]
-        for seed in SEEDS:
+        for seed in seeds:
             runs.append(Run(run_label(LARGER, config, seed=seed), LARGER, config, seed=seed, eval_split="test", server_lr=step))
-        if step == top54[LARGER, tuned]:
+        if step == top54[LARGER, tuned] and name == "hpc55":
             following = NEXT_STEP[step]
             runs.append(Run(run_label(LARGER, tuned, server_lr=following, prefix="tune-"), LARGER, tuned, hours=TUNE_HOURS, server_lr=following))
             tunings.append(Tuning(LARGER, tuned, ((following, runs[-1].label),)))
             edge.append(f"{tuned}: {step:g} -> {following:g}")
-    notes = ("HumAID（SmolLM3-3B），测试集，24 个仿真小时，种子 42 到 46，用 hpc54 选出的步长；在轨的配置同时评估一个轨道周期的平均模型。",
-             "选出的步长是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
-    return Session("hpc55", "更大的语言模型（SmolLM3-3B）：测试", tuple(runs), tuple(tunings), (), notes)
+    notes = (f"HumAID（SmolLM3-3B），测试集，24 个仿真小时，种子 {seeds[0]} 到 {seeds[-1]}，用 hpc54 选出的步长；在轨的配置同时评估一个轨道周期的平均模型。",
+             ("选出的步长是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
+             if name == "hpc55" else "没有用过的种子，和 hpc55 的五个种子合起来是十个；网格边上的续跑在 hpc55 里，这里不重复。")
+    return Session(name, "更大的语言模型（SmolLM3-3B）：测试" + ("" if name == "hpc55" else "，新种子 47 到 51"), tuple(runs), tuple(tunings), (), notes)
 
 
 # --- hpc56: what the step-length search costs (2026-12-05, afternoon) ---------------------------------------------------------
@@ -2458,4 +2462,5 @@ SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
-            "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58}
+            "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58,
+            "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60")}

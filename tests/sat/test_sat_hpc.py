@@ -129,11 +129,12 @@ def fake_steps55():
                                                                                 ("t1", "revised_all"): 100.0, ("t3", "per_node_all+hr"): 300.0}),
                                      S.hpc49(), S.hpc50(*fake_steps50()), S.hpc51(*fake_steps51()),
                                      S.hpc52(), S.hpc53(*fake_steps53()), S.hpc54(), S.hpc55(*fake_steps55()),
-                                     S.hpc56(fake_steps51()[0]), S.hpc57(), S.hpc58(*fake_steps58())],
+                                     S.hpc56(fake_steps51()[0]), S.hpc57(), S.hpc58(*fake_steps58()),
+                                     S.SESSIONS["hpc59"](*fake_steps53()), S.SESSIONS["hpc60"](*fake_steps55())],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
                               "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48", "hpc49", "hpc50", "hpc51",
-                              "hpc52", "hpc53", "hpc54", "hpc55", "hpc56", "hpc57", "hpc58"])
+                              "hpc52", "hpc53", "hpc54", "hpc55", "hpc56", "hpc57", "hpc58", "hpc59", "hpc60"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -175,6 +176,10 @@ def test_the_larger_constellation_is_a_switch_of_its_own():
     grids, tests = S.hpc52(), S.hpc53(*fake_steps53())
     assert all(run.scenario == "s3" and "-n240-" in run.label for run in grids.runs + tests.runs)
     assert sum(run.label.startswith("tune-") for run in tests.runs) == 1 and len(tests.runs) == 1 + 3 * 5 * 5
+    fresh = S.SESSIONS["hpc59"](*fake_steps53())   # the same tests on seeds 47 to 51, without the grid run
+    assert fresh.name == "hpc59" and len(fresh.runs) == 3 * 5 * 5 and {run.seed for run in fresh.runs} == set(S.FRESH_SEEDS)
+    assert ({(run.task, run.config, run.server_lr) for run in fresh.runs}
+            == {(run.task, run.config, run.server_lr) for run in tests.runs if not run.label.startswith("tune-")})
 
 
 def test_the_local_steps_are_a_switch_of_their_own():
@@ -200,6 +205,8 @@ def test_the_larger_text_model_is_a_task_of_its_own():
     tests = S.hpc55(*fake_steps55())
     assert len(tests.runs) == 5 * 5 + 1 and all(run.task == "t4" for run in tests.runs)
     assert [run.server_lr for run in tests.runs if run.label.startswith("tune-")] == [3000.0]
+    fresh = S.SESSIONS["hpc60"](*fake_steps55())
+    assert fresh.name == "hpc60" and len(fresh.runs) == 5 * 5 and {run.seed for run in fresh.runs} == set(S.FRESH_SEEDS)
 
 
 def test_the_invitation_scale_multiplies_every_class_up_to_one():
