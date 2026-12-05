@@ -7,7 +7,8 @@ records it, else the replica (the original baselines), as in baselines.py.
 Two totals: as the simulation computes them (every operation by itself) and as a satellite would (a prober's pass at
 the model it holds is the pass its head is trained from, or, on the text task without a head, its only use: so a
 participation that trains the head and probes costs the probe, 3E forward passes, as policy.py charges it).
-Usage: python cost_bench.py [--bench <dir with t1/ t2/ t3/>] [--json out.json] [--figure out.png]"""
+Usage: python cost_bench.py [--bench <dir with t1/ t2/ t3/>[,<dir with t4/>]] [--json out.json] [--figure out.png]
+(default: bench1 and bench2 of 5_HPC_resluts_2; t4 is HumAID on SmolLM3-3B, measured in bench2)"""
 import io, contextlib, json, statistics, sys
 from pathlib import Path
 
@@ -29,6 +30,9 @@ ROWS = B.ROWS[:2] + (("all_probe1_avg", "我们的方法，只在一个批次上
 # The strong satellites alone at 14 local steps per participation (hpc57, hpc58), after their row at 5 steps
 ROWS = tuple(row for config_row in ROWS for row in ((config_row,) + ((("backbone_avg-e14", "只让强星训练，每次参与 14 个本地步", "纯一阶"),)
                                                                      if config_row[0] == "backbone_avg" else ())))
+
+
+TASKS = B.TASKS + (("HumAID（SmolLM3-3B）", "t4-{c}-s{s}"),)   # hpc55: our method, three in-orbit baselines, the ideal, zeroth-order flooding
 
 
 def label_pattern(pattern, task, config):
@@ -53,10 +57,12 @@ def find(label):
     return None
 
 
-def load_bench(directory):
+def load_bench(directories):
     out = {}
-    for task in ("t1", "t2", "t3"):
+    for task, directory in ((task, directory) for directory in str(directories).split(",") for task in ("t1", "t2", "t3", "t4")):
         path = Path(directory) / task / "bench.json"
+        if task in out:
+            continue
         if path.exists():
             result = json.loads(path.read_text())
             result["by_key"] = {row["operation"]: row for row in result["rows"]}
@@ -138,7 +144,7 @@ def accuracy(run):
 
 def table(bench):
     out = {}
-    for title, pattern in B.TASKS:
+    for title, pattern in TASKS:
         task = pattern[:2]
         if task not in bench:
             continue
@@ -183,7 +189,7 @@ def to_match(result):
     participations are spread evenly over the day). Replica for every method, as in speed.py."""
     import speed
     out = {}
-    for title, pattern in B.TASKS:
+    for title, pattern in TASKS:
         task = pattern[:2]
         if task not in result:
             continue
@@ -307,7 +313,7 @@ def figure(result, path):
 
 
 if __name__ == "__main__":
-    bench = load_bench(argument("--bench", FEEDBACK / "5_HPC_resluts_2" / "bench1"))
+    bench = load_bench(argument("--bench", f"{FEEDBACK / '5_HPC_resluts_2' / 'bench1'},{FEEDBACK / '5_HPC_resluts_2' / 'bench2'}"))
     if not bench:
         raise SystemExit("no bench.json found: give --bench <directory holding t1/ t2/ t3/>")
     result = table(bench)
