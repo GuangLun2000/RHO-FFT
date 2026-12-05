@@ -27,9 +27,11 @@ SEEDS = range(42, 47)
 # with the step search on one batch (hpc56)
 ROWS = B.ROWS[:2] + (("all_probe1_avg", "我们的方法，只在一个批次上测步长", "混合阶（按层、跟着轨道）"),
                      ("all_noz_avg", "我们的方法，去掉推理芯片卫星", "混合阶（按层、跟着轨道）")) + B.ROWS[2:]
-# The strong satellites alone at 14 local steps per participation (hpc57, hpc58), after their row at 5 steps
-ROWS = tuple(row for config_row in ROWS for row in ((config_row,) + ((("backbone_avg-e14", "只让强星训练，每次参与 14 个本地步", "纯一阶"),)
-                                                                     if config_row[0] == "backbone_avg" else ())))
+# The strong satellites alone at 14 local steps per participation (hpc57, hpc58) and the ground server with three
+# stations at 10 (hpc62, hpc63), each after its row at 5 steps
+MORE_STEPS = {"backbone_avg": ("backbone_avg-e14", "只让强星训练，每次参与 14 个本地步", "纯一阶"),
+              "ground_line_avg-3gs": ("ground_line_avg-3gs-e10", "HO-FL 加我们的步长搜索和平均模型（3 个地面站），每次参与 10 个本地步", "混合阶（按层、固定）")}
+ROWS = tuple(row for config_row in ROWS for row in ((config_row,) + ((MORE_STEPS[config_row[0]],) if config_row[0] in MORE_STEPS else ())))
 
 
 TASKS = B.TASKS + (("HumAID（SmolLM3-3B）", "t4-{c}-s{s}"),)   # hpc55: our method, three in-orbit baselines, the ideal, zeroth-order flooding
@@ -294,7 +296,7 @@ def figure(result, path):
              "static_all_avg": "static cut +search", "full": "brief's full method", "ground_line_avg": "HO-FL ground +search",
              "ground_line_avg-3gs": "HO-FL ground +search 3gs", "ground": "HO-FL ground", "ground-3gs": "HO-FL ground 3gs",
              "per_node_brief": "HDO (by node)", "neighbour": "DFedSat (neighbours)", "zo_flood": "ZO flooding",
-             "backbone_avg-e14": "backbone only, 14 local steps", "all_probe1_avg": "ours, probe on 1 batch", "all_noz_avg": "ours without Z"}
+             "backbone_avg-e14": "backbone only, 14 local steps", "ground_line_avg-3gs-e10": "HO-FL ground +search 3gs, 10 steps", "all_probe1_avg": "ours, probe on 1 batch", "all_noz_avg": "ours without Z"}
     for ax, (task, block) in zip(axes, result.items()):
         for row in block["rows"]:
             ours = row["config"] == "all_avg"
