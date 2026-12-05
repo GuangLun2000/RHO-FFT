@@ -499,6 +499,8 @@ def main(argv=None):
         session = S.hpc10({**steps_from(first, S.hpc2()), **steps_from(second, S.hpc4())})
     elif args.session == "e3r":
         session = S.e3r(steps_from(args.tuned_from, S.hpc4())["t3", "revised+hr"])
+    elif args.session == "hpc18":
+        session = S.hpc18(steps_from(args.tuned_from, S.hpc4()))
     elif args.session == "hpc17":
         session = S.hpc17(steps_from(args.tuned_from, S.hpc4()))
     elif args.session == "hpc16":

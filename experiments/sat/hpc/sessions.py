@@ -832,6 +832,24 @@ def hpc17(steps):
     return Session("hpc17", "探索：推理芯片卫星反传最上面几层，在它们的数据最独特的地方", tuple(runs), (), (), notes)
 
 
+# --- hpc18: the cut that follows the orbit, where the method matters most (2026-12-05) -----------------------------------
+def hpc18(steps):
+    """The static version (every hybrid satellite keeps its imaging cut) on RESISC45 where the method matters most:
+    within-plane spreads 0.1 and 0.5 with the head rule (hpc9's seeds) and backbone satellites invited with probability
+    0.1 and 0.05 (hpc8's seeds), three seeds, test split, one simulated day, at the static version's step from hpc4.
+    The main table has the orbit-aware cut ahead by 1.8 points with the usual data; does that grow here?"""
+    missing = [key for key in (("t3", "static"), ("t3", "static+hr")) if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc4 and read its report first")
+    runs = [Run(run_label("t3", "static", head_rows=True, seed=seed) + f"-sa{alpha:g}", "t3", "static", seed=seed, eval_split="test",
+                head_rows=True, satellite_alpha=alpha, server_lr=steps["t3", "static+hr"]) for alpha in (0.1, 0.5) for seed in SEEDS[:3]]
+    runs += [Run(run_label("t3", "static", pi_b=pi_b, seed=seed), "t3", "static", seed=seed, eval_split="test", pi_b=pi_b,
+                 server_lr=steps["t3", "static"]) for pi_b in (0.1, 0.05) for seed in SEEDS[:3]]
+    notes = ("静态版（GPU 卫星的分界固定为成像时的分界，不随轨道状态往上移）：RESISC45，测试集，24 个仿真小时，三个种子，用 hpc4 选出的步长；"
+             "面内数据差异 α=0.1、0.5（分类头按类别平均，和 hpc9 同样的种子），强星受邀概率 0.1、0.05（和 hpc8 同样的种子）。",)
+    return Session("hpc18", "RESISC45：分界随轨道调整，在数据差异大和强星稀缺时值多少", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
-            "hpc17": hpc17}
+            "hpc17": hpc17, "hpc18": hpc18}
