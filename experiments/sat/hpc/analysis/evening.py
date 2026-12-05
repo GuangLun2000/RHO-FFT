@@ -292,6 +292,65 @@ def section_s():
             shares.append(sum(c == "replica" for c in chosen) / len(chosen))
         if shares:
             print(f"- 选了训练中模型的轮次：{'、'.join(f'{100 * x:.0f}%' for x in shares)}（{','.join(sorted(set(runs_seen)))}）")
+        same_training(label, main)
+        rules(label)
+
+
+def same_training(label, main):
+    """Whether the extra forward passes changed training: the served average at every evaluation and the participants
+    of every round, against the main comparison's run of the same seed."""
+    for seed in S42:
+        run, base = A.run_of(label.format(s=seed)), A.run_of(main.format(s=seed))
+        if run is None or base is None:
+            continue
+        ours, theirs = A.T.curve(run), A.T.curve(base)
+        gap = max(abs(a["averaged_accuracy"] - b["averaged_accuracy"]) for a, b in zip(ours, theirs))
+        rounds = [json.loads(l) for l in open(run / "rounds.jsonl")], [json.loads(l) for l in open(base / "rounds.jsonl")]
+        differ = sum(a["participants"] != b["participants"] for a, b in zip(*rounds))
+        print(f"- 种子 {seed}：平均模型和主实验（{base.parent.parent.name}）最大相差 {100 * gap:.2f} 个点，参与人数不同的轮次 {differ}/{len(rounds[0])}")
+
+
+def rules(label):
+    """The all-day mean of the served model under other rules of choice, from what the runs logged: the rule run (the
+    last round's measurements), the measurements pooled over the last 3 and 6 rounds, and the oracle that reads the
+    test loss at every evaluation (the offline upper bound). The evaluation after R rounds serves what rounds < R chose."""
+    def served(rows, choose):
+        return 100 * statistics.mean(r["accuracy"] if choose(r) == "replica" else r["averaged_accuracy"] for r in rows[1:])
+    results = {"本轮测量（跑的规则）": {}, "最近 3 轮合起来": {}, "最近 6 轮合起来": {}, "按测试损失挑（离线上限）": {}, "总用平均模型": {}}
+    agree = []
+    for seed in S42:
+        run = A.run_of(label.format(s=seed))
+        if run is None:
+            continue
+        rows = A.T.curve(run)
+        measured = {}
+        for r in map(json.loads, open(run / "rounds.jsonl")):
+            m = (r.get("pick") or {}).get("measured", {}).get("0")
+            if m:
+                measured[r["round"]] = m
+
+        def pooled(k):
+            def choose(row):
+                window = [measured[i] for i in range(row["round"] - k, row["round"]) if i in measured]
+                if not window:
+                    return "average"
+                return "replica" if sum(w["replica_loss"] * w["examples"] for w in window) < sum(w["average_loss"] * w["examples"] for w in window) else "average"
+            return choose
+        oracle = lambda row: "replica" if row["loss"] < row["averaged_loss"] else "average"
+        ran = lambda row: row["groups"][0].get("picked", "average")   # one replica group in these runs (no faults)
+        results["本轮测量（跑的规则）"][seed] = served(rows, ran)
+        results["最近 3 轮合起来"][seed] = served(rows, pooled(3))
+        results["最近 6 轮合起来"][seed] = served(rows, pooled(6))
+        results["按测试损失挑（离线上限）"][seed] = served(rows, oracle)
+        results["总用平均模型"][seed] = served(rows, lambda row: "average")
+        agree.append(statistics.mean(ran(row) == oracle(row) for row in rows[1:]))
+    if not agree:
+        return
+    print("\n| 选法（全天平均） | 五个种子 | 减总用平均模型 |\n| --- | --- | --- |")
+    for name, value in results.items():
+        cell = "—" if name == "总用平均模型" else A.contrast_cell(value, results["总用平均模型"])
+        print(f"| {name} | {A.fmt(value)} | {cell} |")
+    print(f"- 推理芯片卫星的选择和按测试损失挑的一致的评估：{'、'.join(f'{100 * x:.0f}%' for x in agree)}")
 
 
 if __name__ == "__main__":
