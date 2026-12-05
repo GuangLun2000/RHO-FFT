@@ -69,6 +69,9 @@ Methods and controls added on 2026-12-05 (brief v2, sections 6.4 and 6.7; docs/r
                 above their cut and leave the others alone; forward-only satellites train the head of a vision
                 task and do not take part in a text task, where they would have nothing to train.
     no_z        the forward-only satellites do not take part at all (brief: m7_no_z).
+    hmore       the memory of a hybrid satellite, one ladder step more (hmore: idle cut 0, imaging cut 3 of 12 ViT
+    hless       blocks) or less (hless: 6 and 9; hless2: 9 and 12): how much the depth a hybrid satellite can
+    hless2      backpropagate through is worth. A sensitivity study of the hardware assumption, not a method.
     ztop        EXPLORATORY, CHANGES A HARDWARE ASSUMPTION: forward-only satellites backpropagate through the top
                 blocks (the highest cut of the ladder below the model depth: 9 of 12 ViT blocks, 24 of 28 Qwen
                 blocks), so that their data can reach the features and not only the head. The brief models them as
@@ -99,6 +102,7 @@ class Method:
     exclude: tuple = ()       # classes of satellites that never take part (variant "no_z")
     z_top: bool = False       # forward-only satellites backpropagate through the top blocks (exploratory variant "ztop")
     fill: bool = False        # ground server: invitation probabilities scaled up to the number of reachable planes (m1_fill)
+    h_shift: int = 0          # hybrid satellites' memory: their cuts move this many ladder steps (-1: more blocks first-order)
 
     @property
     def upstream_rule(self):
@@ -137,10 +141,13 @@ VARIANTS = {
     "no_z": {"exclude": ("Z",)},
     "ztop": {"z_top": True},
     "fill": {"fill": True},
+    "hmore": {"h_shift": -1},
+    "hless": {"h_shift": 1},
+    "hless2": {"h_shift": 2},
 }
 # Variants that cannot be combined: two searches, two fixed coefficients, and a fixed coefficient on a search whose
 # extension is switched off (``zo_zeroed`` with a search leaves the extension out; which of the two would hold?).
-EXCLUSIVE = (("line", "line_b"), ("mom50", "mom90"))
+EXCLUSIVE = (("line", "line_b"), ("mom50", "mom90"), ("hmore", "hless"), ("hmore", "hless2"), ("hless", "hless2"))
 
 
 def resolve(key, variants=()):
@@ -161,6 +168,8 @@ def resolve(key, variants=()):
             raise ValueError(f"Variant {name!r} needs a method with a zeroth-order part; {key} has none")
         if name == "fill" and method.exchange != "ground":
             raise ValueError("Variant 'fill' belongs to the ground-server method m1")
+        if name in ("hmore", "hless", "hless2") and method.cut_rule != "table":
+            raise ValueError(f"Variant {name!r} moves the memory-driven cuts of hybrid satellites; {key} does not use them")
         if name in ("no_z", "ztop") and method.cut_rule in ("zero",):
             raise ValueError(f"Variant {name!r} acts on forward-only satellites; in {key} none of them backpropagates less than the others")
         method = replace(method, **VARIANTS[name])

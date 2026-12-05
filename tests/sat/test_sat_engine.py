@@ -739,3 +739,22 @@ def test_fault_forms_are_checked(make):
             parse_faults(text)
     with pytest.raises(ValueError):
         make(method="m0", faults="laser:0.1")   # no exchange in orbit to disturb
+
+
+def test_hybrid_memory_and_within_plane_heterogeneity_are_knobs(make):
+    """hmore / hless move the hybrid satellites' cuts along the ladder; satellite_alpha changes the partition (its own
+    file) and nothing else."""
+    def ledger_of(**fields):
+        cfg = make(**fields)
+        summary = run(cfg)
+        return cfg, summary, read_jsonl(Path(cfg.output) / "ledger.jsonl")
+
+    for variant, idle, imaging in (("hmore", 0, 3), ("hless", 6, 9), ("hless2", 9, 12)):
+        _, _, ledger = ledger_of(method="m7", variant=f"fo_mean,line,{variant}")
+        assert all(row["cut"] == (imaging if row["imaging"] else idle) for row in ledger if row["kind"] == "H" and not row["moved_up"])
+    with pytest.raises(ValueError):
+        resolve("m2", ["hless"])
+    cfg, summary, _ = ledger_of(method="m7", variant="fo_mean,line", satellite_alpha=0.1)
+    default, base, _ = ledger_of(method="m7", variant="fo_mean,line")
+    assert cfg.manifest_path.name.endswith("-sa0.1-s42.json") and summary["partition_sha256"] != base["partition_sha256"]
+    assert read_json(cfg.manifest_path)["parameters"]["satellite_alpha"] == 0.1

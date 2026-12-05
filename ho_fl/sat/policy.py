@@ -82,6 +82,9 @@ def decide(r, view, budget, timeline, batteries, method, cfg, backend, roles, of
         floor = memory_floor(task, kind, decision.imaging)
         if method.z_top and kind == "Z":   # exploratory: the forward-only satellite backpropagates the top blocks
             floor = task.ladder[-2]
+        if method.h_shift and kind == "H":   # sensitivity to the hybrid satellites' memory: their cuts move along the ladder
+            step = (1 if decision.imaging else 0) + method.h_shift
+            floor = 0 if step < 0 else task.ladder[min(step, len(task.ladder) - 1)]
         if method.cut_rule == "node":
             cut = 0 if kind == "B" else task.depth
         elif method.cut_rule == "static":

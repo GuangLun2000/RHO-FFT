@@ -93,7 +93,8 @@ CLASS_SPECS = {
 
 METHODS = ("m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7")   # every method of the brief
 DATA_VARIANTS = ("zonly",)           # another partition of the data (section 7.3)
-METHOD_VARIANTS = ("fo_mean", "zo_zeroed", "line", "line_b", "mom50", "mom90", "head_rows", "fo_only", "no_z", "ztop", "fill")   # methods.VARIANTS
+METHOD_VARIANTS = ("fo_mean", "zo_zeroed", "line", "line_b", "mom50", "mom90", "head_rows", "fo_only", "no_z", "ztop", "fill",
+                   "hmore", "hless", "hless2")   # ho_fl.sat.methods.VARIANTS
 VARIANTS = DATA_VARIANTS + METHOD_VARIANTS            # the remaining variants of section 6.7 follow with E2
 
 
@@ -148,6 +149,7 @@ class SatConfig:
     rf_gain_dbi: float = 20.0
     laser_gbps: float = 10.0
     gs_sites: list = field(default_factory=lambda: ["cambridge"])
+    satellite_alpha: float = 0.0      # within-plane Dirichlet concentration of the partition; 0 keeps the default 5
     eval_every: int = 6               # rounds between evaluations: one simulated hour
     faults: str = ""                  # fault of E3, e.g. "root:3", "laser:0.3", "flood:0.1", "bitflip:0.01" (ho_fl.sat.protect)
     protect: bool = True
@@ -204,7 +206,8 @@ class SatConfig:
         if self.manifest:
             return Path(self.manifest)
         tag = "-tiny" if self.tiny else ""
-        return Path(self.cache_dir) / "sat" / "manifests" / f"{self.task}{tag}-{self.data_variant}-s{self.seed}.json"
+        alpha = f"-sa{self.satellite_alpha:g}" if self.satellite_alpha else ""
+        return Path(self.cache_dir) / "sat" / "manifests" / f"{self.task}{tag}-{self.data_variant}{alpha}-s{self.seed}.json"
 
     def resolve(self):
         if self.task not in TASKS or self.scenario not in SCENARIOS:
@@ -221,6 +224,8 @@ class SatConfig:
             raise ValueError("head_rows averages the rows of a classification head; the text task has none")
         if self.scenario != "s1":
             raise ValueError("Training is defined on scenario s1 only; s2 is used for the topology computation")
+        if self.satellite_alpha < 0:
+            raise ValueError("satellite_alpha is a positive concentration (0 keeps the default)")
         if self.lr == 0:
             self.lr = self.spec.lr
         if self.t_fwd == 0:

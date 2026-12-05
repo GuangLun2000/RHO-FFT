@@ -349,15 +349,16 @@ def _take(pools, cursor, counts):
     return taken
 
 
-def split_among_satellites(indices, labels, classes, sizes, seed_parts):
+def split_among_satellites(indices, labels, classes, sizes, seed_parts, alpha=SATELLITE_ALPHA):
     """Level two: split the examples of one plane into parts of the given sizes, one class distribution per part
-    drawn from Dirichlet(5 x the plane's class distribution). Returns the parts and the drawn distributions."""
+    drawn from Dirichlet(alpha x the plane's class distribution), alpha = 5 by default: the smaller alpha, the more
+    the satellites of a plane differ in what they hold. Returns the parts and the drawn distributions."""
     pools = _class_pools(indices, labels, classes, (*seed_parts, "pool"))
     stock = np.array([len(pool) for pool in pools])
     prior = stock / stock.sum()
     cursor, parts, drawn = np.zeros(classes, dtype=np.int64), [], []
     for position, size in enumerate(sizes):
-        target = dirichlet(_rng(*seed_parts, "prior", position), SATELLITE_ALPHA * prior)
+        target = dirichlet(_rng(*seed_parts, "prior", position), alpha * prior)
         counts = allocate_counts(target, size, stock - cursor)
         parts.append(_take(pools, cursor, counts))
         drawn.append(target.tolist())
@@ -402,7 +403,7 @@ def eurosat_planes(labels, usable, classes, planes, per_plane_count, seed, datas
     return chosen, summary, left
 
 
-def build_manifest(task, data, seed, variant="base", planes=12, per_plane=10):
+def build_manifest(task, data, seed, variant="base", planes=12, per_plane=10, satellite_alpha=SATELLITE_ALPHA):
     """The partition of ``data`` (the output of a loader) for ``task`` (a ``config.Task``): one record per satellite."""
     if variant not in ("base", "zonly"):
         raise ValueError(f"Unknown data variant {variant}")
@@ -442,7 +443,8 @@ def build_manifest(task, data, seed, variant="base", planes=12, per_plane=10):
     held_order = held_order[_rng(seed, "sat-partition", task.dataset, "held-out").permutation(len(held_order))]
     satellites, dealt = [], 0
     for plane in range(planes):
-        parts, drawn = split_among_satellites(chosen[plane], labels, classes, sizes, (seed, "sat-partition", task.dataset, "satellite", plane))
+        parts, drawn = split_among_satellites(chosen[plane], labels, classes, sizes, (seed, "sat-partition", task.dataset, "satellite", plane),
+                                              alpha=satellite_alpha)
         summary[plane]["label_counts"] = np.bincount(labels[chosen[plane]], minlength=classes).tolist()
         if task.dataset == "humaid":
             summary[plane]["event_counts"] = np.bincount(np.asarray(data["train"]["events"])[chosen[plane]], minlength=len(data["events"])).tolist()
@@ -465,7 +467,7 @@ def build_manifest(task, data, seed, variant="base", planes=12, per_plane=10):
     manifest = {"schema": MANIFEST_SCHEMA, "task": task.key, "dataset": task.dataset, "variant": variant, "seed": seed, "planes": planes,
             "per_plane": per_plane, "examples_per_satellite": per_satellite, "train_examples": total,
             "classes": list(data["classes"]), "data_sha256": data["meta"]["sha256"], "labels_sha256": labels_hash(data),
-            "parameters": {"main_share": MAIN_SHARE[0] / MAIN_SHARE[1], "plane_alpha": PLANE_ALPHA, "satellite_alpha": SATELLITE_ALPHA,
+            "parameters": {"main_share": MAIN_SHARE[0] / MAIN_SHARE[1], "plane_alpha": PLANE_ALPHA, "satellite_alpha": satellite_alpha,
                            "seed_scheme": "numpy default_rng(stable_seed(seed, 'sat-partition', dataset, ...)); streams stable_seed(seed, 'sat-data', sid)"},
             "software": {"numpy": np.__version__}, "plane_summary": summary, "held_out": held_out,
             "unused_indices": unused, "satellites": satellites}
@@ -476,8 +478,10 @@ def build_manifest(task, data, seed, variant="base", planes=12, per_plane=10):
 def load_manifest(cfg, data):
     """The partition file of the configuration (written on first use), its sha256 and its raw bytes."""
     path = cfg.manifest_path
+    alpha = cfg.satellite_alpha or SATELLITE_ALPHA
     if not path.exists():
-        write_json(path, build_manifest(cfg.spec, data, cfg.seed, cfg.data_variant, cfg.constellation["planes"], cfg.constellation["per_plane"]))
+        write_json(path, build_manifest(cfg.spec, data, cfg.seed, cfg.data_variant, cfg.constellation["planes"], cfg.constellation["per_plane"],
+                                        satellite_alpha=alpha))
     raw = path.read_bytes()
     manifest = json.loads(raw)
     count = cfg.satellites
@@ -489,6 +493,8 @@ def load_manifest(cfg, data):
         raise ValueError(f"{path} does not match its recorded partition hash")
     if (manifest["task"], manifest["variant"], manifest["seed"]) != (cfg.spec.key, cfg.data_variant, cfg.seed):
         raise ValueError(f"{path} belongs to another task, variant or seed")
+    if manifest["parameters"].get("satellite_alpha", SATELLITE_ALPHA) != alpha:
+        raise ValueError(f"{path} was built with another within-plane concentration")
     assert [record["sid"] for record in manifest["satellites"]] == list(range(count))
     assert all(len(record["indices"]) >= cfg.batch_size for record in manifest["satellites"])
     return manifest, hashlib.sha256(raw).hexdigest(), raw

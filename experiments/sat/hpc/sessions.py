@@ -38,6 +38,12 @@ CONFIGS = {
     "static_nosearch": ("m6", "fo_mean,line,zo_zeroed", "静态版，不用测出的步长"),
     "revised_ztop": ("m7", "fo_mean,line,ztop", "修订后的方法，推理芯片卫星反传最上面几层（改变硬件假设，探索）"),
     "neighbour": ("m3", "", "只和相邻轨道面平均（DFedSat 的做法）"),
+    "revised_hmore": ("m7", "fo_mean,line,hmore", "修订后的方法，GPU 卫星显存多一档"),
+    "revised_hless": ("m7", "fo_mean,line,hless", "修订后的方法，GPU 卫星显存少一档"),
+    "revised_hless2": ("m7", "fo_mean,line,hless2", "修订后的方法，GPU 卫星显存少两档"),
+    "nosearch_hmore": ("m7", "fo_mean,line,zo_zeroed,hmore", "不用测出的步长，GPU 卫星显存多一档"),
+    "nosearch_hless": ("m7", "fo_mean,line,zo_zeroed,hless", "不用测出的步长，GPU 卫星显存少一档"),
+    "nosearch_hless2": ("m7", "fo_mean,line,zo_zeroed,hless2", "不用测出的步长，GPU 卫星显存少两档"),
     "ground": ("m1", "", "地面服务器版 HO-FL（1 个地面站）"),
     "ground_fill": ("m1", "fill", "地面服务器版 HO-FL，补足人数"),
 }
@@ -73,6 +79,7 @@ class Run:
     gs3: bool = False            # ground server with three stations instead of one (brief: m1_3gs)
     faults: str = ""             # a fault of experiment E3 (ho_fl.sat.protect), e.g. "root:3"
     protect: bool = True         # the protection measures of C3 (only meaningful with a fault)
+    satellite_alpha: float = None   # within-plane Dirichlet concentration of the partition; None keeps 5
 
     @property
     def method(self):
@@ -93,6 +100,8 @@ class Run:
             values["gs_sites"] = list(GROUND_THREE)
         if self.faults:
             values["faults"], values["protect"] = self.faults, self.protect
+        if self.satellite_alpha is not None:
+            values["satellite_alpha"] = self.satellite_alpha
         return values
 
     def describe(self):
@@ -107,6 +116,8 @@ class Run:
             extra.insert(0, "3 个地面站")
         if self.faults:
             extra.insert(0, f"故障 {self.faults}，{'有' if self.protect else '无'}保护")
+        if self.satellite_alpha is not None:
+            extra.insert(0, f"面内数据差异 α={self.satellite_alpha:g}")
         return f"{data} · {CONFIGS[self.config][2]} · " + "，".join(extra)
 
     def resources(self):
@@ -120,7 +131,8 @@ class Run:
 
     def group(self):
         """What the run is apart from its seed (and label): runs that differ only in the seed form one group."""
-        config = self.config + ("+3gs" if self.gs3 else "") + (f"+{self.faults}{'' if self.protect else '!'}" if self.faults else "")
+        config = (self.config + ("+3gs" if self.gs3 else "") + (f"+{self.faults}{'' if self.protect else '!'}" if self.faults else "")
+                  + (f"+sa{self.satellite_alpha:g}" if self.satellite_alpha is not None else ""))
         return (self.task, config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
@@ -453,4 +465,51 @@ def e3(step):
     return Session("e3", "故障与保护措施（E3）", tuple(runs), (), (), notes, (), tuple(contrasts))
 
 
-SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3}
+# --- hpc6: where does hybrid order pay off? (2026-12-05) -------------------------------------------------------------------
+ALPHAS = (0.1, 0.5, 100.0)            # within-plane concentration; 5 (the default) is in hpc3
+REGIME = ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "per_node")
+MEMORY = (("revised", "revised_hmore", "revised_hless", "revised_hless2"), ("revised_nosearch", "nosearch_hmore", "nosearch_hless", "nosearch_hless2"))
+
+
+def hpc6(steps):
+    """Where the hybrid order pays off, on EuroSAT with three seeds (test split, one simulated day, the steps hpc2
+    selected): (a) how different the satellites of one plane are in what they hold (within-plane Dirichlet
+    concentration 0.1, 0.5, 100; the default 5 is in hpc3), (b) how many blocks a hybrid satellite can backpropagate
+    through (one ladder step more, one and two less; the default is in hpc3). And (a) on HumAID with one seed."""
+    needed = [("t2", config) for config in REGIME] + [("t1", config) for config in ("ideal", "backbone", "revised")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc2 first")
+    runs, contrasts, labels = [], [], {}
+    for alpha in ALPHAS:
+        for config in REGIME:
+            for seed in SEEDS[:3]:
+                label = run_label("t2", config, seed=seed) + f"-sa{alpha:g}"
+                runs.append(Run(label, "t2", config, seed=seed, server_lr=steps["t2", config], eval_split="test", satellite_alpha=alpha))
+                labels["t2", config, alpha, seed] = label
+        for config in ("ideal", "backbone", "revised"):
+            label = run_label("t1", config, seed=42) + f"-sa{alpha:g}"
+            runs.append(Run(label, "t1", config, seed=42, server_lr=steps["t1", config], eval_split="test", satellite_alpha=alpha))
+    for family in MEMORY:
+        base = family[0]
+        for config in family[1:]:
+            for seed in SEEDS[:3]:
+                label = run_label("t2", config, seed=seed)
+                runs.append(Run(label, "t2", config, seed=seed, server_lr=steps["t2", base], eval_split="test"))
+                labels["t2", config, None, seed] = label
+    for alpha in ALPHAS:
+        for ours in ("revised", "revised_nosearch", "per_node"):
+            contrasts.append(Contrast(f"EuroSAT，面内数据差异 α={alpha:g}：{CONFIGS[ours][2]} 对 只让强星训练",
+                                      tuple((seed, labels["t2", ours, alpha, seed], labels["t2", "backbone", alpha, seed]) for seed in SEEDS[:3])))
+        contrasts.append(Contrast(f"EuroSAT，面内数据差异 α={alpha:g}：修订后的方法 对 只让强星训练加动量",
+                                  tuple((seed, labels["t2", "revised", alpha, seed], labels["t2", "backbone_mom90", alpha, seed]) for seed in SEEDS[:3])))
+    for family in MEMORY:
+        contrasts.append(Contrast(f"EuroSAT：{CONFIGS[family[1]][2]} 对 {CONFIGS[family[3]][2]}",
+                                  tuple((seed, labels["t2", family[1], None, seed], labels["t2", family[3], None, seed]) for seed in SEEDS[:3])))
+    notes = ("EuroSAT，24 个仿真小时，测试集，种子 42 到 44；各配置用 hpc2 选出的服务器步长（显存档位的版本用对应方法的步长）。",
+             "面内数据差异：同一轨道面里各颗卫星的类别分布从 Dirichlet(α × 轨道面的分布) 抽取；α 越小，弱卫星手里的数据和强星越不一样。默认 α=5 的结果在 hpc3。",
+             "GPU 卫星显存：默认空闲时分界 3、成像时 6（共 12 层）；多一档是 0 和 3，少一档是 6 和 9，少两档是 9 和 12。")
+    return Session("hpc6", "混合阶在什么条件下收益最大：面内数据差异、GPU 卫星显存", tuple(runs), (), (), notes, (), tuple(contrasts))
+
+
+SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6}

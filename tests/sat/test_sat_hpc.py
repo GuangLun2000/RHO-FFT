@@ -39,7 +39,8 @@ def fake_steps5():
     return {**{key: 3.0 for key in keys}, **{("t3", config + rows): 10.0 for config in S.MAIN_T3 for rows in ("", "+hr")}}
 
 
-@pytest.mark.parametrize("session", [S.hpc1(), S.hpc2(), S.hpc3(fake_steps()), S.hpc4(), S.hpc5(fake_steps5()), S.e3(3.0)], ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3"])
+@pytest.mark.parametrize("session", [S.hpc1(), S.hpc2(), S.hpc3(fake_steps()), S.hpc4(), S.hpc5(fake_steps5()), S.e3(3.0), S.hpc6(fake_steps())],
+                         ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -47,6 +48,7 @@ def test_sessions_are_well_formed(session):
         cfg = SatConfig(**run.fields()).resolve()
         assert (cfg.method, cfg.variant, cfg.server_lr) == (run.method, run.variant, run.server_lr)
         assert cfg.gs_sites == (S.GROUND_THREE if run.gs3 else ["cambridge"]) and (cfg.faults, cfg.protect) == (run.faults, run.protect)
+        assert cfg.satellite_alpha == (run.satellite_alpha or 0.0)
         assert run.expected_minutes() > 0 and run.describe().startswith(S.TASK_NAMES[run.task])
     for tuning in session.tunings:
         assert [step for step, _ in tuning.labels] in (list(S.STEPS), list(S.STEPS_WIDE)) and all(label in labels for _, label in tuning.labels)

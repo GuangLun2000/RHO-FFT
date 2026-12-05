@@ -279,9 +279,11 @@ def hours(value):
 def config_name(key):
     """A configuration in plain words; ``+hr`` marks the head rule, ``+3gs`` three ground stations."""
     base, *rules = key.split("+")
-    faults = [rule for rule in rules if rule not in ("hr", "3gs")]
+    faults = [rule for rule in rules if rule not in ("hr", "3gs") and not rule.startswith("sa")]
+    alphas = [rule[2:] for rule in rules if rule.startswith("sa")]
     return (S.CONFIGS[base][2] + ("，分类头按类别平均" if "hr" in rules else "") + ("，3 个地面站" if "3gs" in rules else "")
-            + "".join(f"，故障 {rule.rstrip('!')}{'（无保护）' if rule.endswith('!') else '（有保护）'}" for rule in faults))
+            + "".join(f"，故障 {rule.rstrip('!')}{'（无保护）' if rule.endswith('!') else '（有保护）'}" for rule in faults)
+            + "".join(f"，面内数据差异 α={alpha}" for alpha in alphas))
 
 
 def short(label, runs):
@@ -469,6 +471,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.session == "hpc3":
         session = S.hpc3(steps_from(args.tuned_from, S.hpc2()))
+    elif args.session == "hpc6":
+        session = S.hpc6(steps_from(args.tuned_from, S.hpc2()))
     elif args.session == "e3":
         session = S.e3(steps_from(args.tuned_from, S.hpc2())["t2", "revised"])
     elif args.session == "hpc5":
