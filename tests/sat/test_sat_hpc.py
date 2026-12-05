@@ -56,9 +56,11 @@ def fake_steps5():
                                                          ("t3", "ground_line+hr"): 30.0, ("t3", "ground_line+hr+3gs"): 30.0}), S.hpc28(),
                                      S.hpc29({(tuning.task, tuning.config): 30.0 for tuning in S.hpc28().tunings}),
                                      S.hpc30({(task, config + rows): 30.0 for task in ("t1", "t2", "t3") for rows in ("", "+hr")
-                                              for config in ("ideal", "backbone", "per_node", "revised", "revised_all")})],
+                                              for config in ("ideal", "backbone", "per_node", "revised", "revised_all")}),
+                                     S.hpc31({("t3", key): 30.0 for key in ("revised_all", "revised_all+hr", "per_node_all+hr", "static_all",
+                                                                           "static_all+hr", "per_node_all+pib0.1", "per_node_all+pib0.05")})],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
-                              "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30"])
+                              "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))

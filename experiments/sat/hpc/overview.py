@@ -31,7 +31,8 @@ COLOURS = {"ideal": ("#f47230", "s", "-"), "backbone": ("#00b894", "^", "-"), "b
            "revised_all": ("#5d4037", "o", "-"), "ground_line": ("#666666", "o", "--"), "all_hless2": ("#bcaaa4", "o", "--"),
            "per_node_shrink": ("#ec4647", "p", ":"), "per_node_all": ("#ec4647", "o", "-."), "static_shrink": ("#9a8700", "p", ":"),
            "static_all": ("#9a8700", "o", "-."), "ideal_avg": ("#f47230", "s", "--"), "backbone_avg": ("#00b894", "^", "--"),
-           "per_node_avg": ("#ec4647", "*", "--"), "revised_avg": ("#6a4ce2", "X", "--"), "all_avg": ("#5d4037", "o", "--")}
+           "per_node_avg": ("#ec4647", "*", "--"), "revised_avg": ("#6a4ce2", "X", "--"), "all_avg": ("#5d4037", "o", "--"),
+           "all_noz": ("#34495e", "o", ":"), "all_hmore": ("#3e2723", "o", "--"), "all_hless": ("#a1887f", "o", "--")}
 SHORT = {"ideal": "Ideal centralised", "backbone": "Backbone only", "backbone_mom90": "Backbone only + momentum 0.9", "zo_flood": "ZO flooding",
          "full": "Full method (brief rule)", "revised": "Revised (step search)", "revised_nosearch": "Revised, no search",
          "revised_fixed90": "Revised, momentum 0.9", "fo_only": "No zeroth order", "revised_noz": "Revised, no forward-only sats",
@@ -48,7 +49,9 @@ SHORT = {"ideal": "Ideal centralised", "backbone": "Backbone only", "backbone_mo
          "per_node_all": "Hybrid by node, HO-FL's rule + search", "static_shrink": "Static cuts, noise-shrunk mean",
          "static_all": "Static cuts, HO-FL's rule + search", "ideal_avg": "Ideal centralised (served average)",
          "backbone_avg": "Backbone only (served average)", "per_node_avg": "Hybrid by node (served average)",
-         "revised_avg": "Revised (served average)", "all_avg": "Revised, HO-FL's rule (served average)"}
+         "revised_avg": "Revised (served average)", "all_avg": "Revised, HO-FL's rule (served average)",
+         "all_noz": "HO-FL's rule, no forward-only sats", "all_hmore": "HO-FL's rule, GPU sats one memory step more",
+         "all_hless": "HO-FL's rule, GPU sats one memory step less"}
 
 
 def launched_step(root):
@@ -62,7 +65,7 @@ def sessions(results):
     found = {}
     roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10",
                                                "hpc11", "hpc12", "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20",
-                                               "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30")}
+                                               "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31")}
     builders = {"hpc1": lambda: S.hpc1(), "hpc2": lambda: S.hpc2(), "hpc4": lambda: S.hpc4(),
                 "hpc3": lambda: S.hpc3(R.steps_from(roots["hpc2"], S.hpc2())),
                 "hpc5": lambda: S.hpc5({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
@@ -83,7 +86,8 @@ def sessions(results):
                 "hpc26": lambda: S.hpc26(), "hpc27": lambda: S.hpc27(R.steps_from(roots["hpc26"], S.hpc26())), "hpc28": lambda: S.hpc28(),
                 "hpc29": lambda: S.hpc29(R.steps_from(roots["hpc28"], S.hpc28())),
                 "hpc30": lambda: S.hpc30({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4()),
-                                          **R.steps_from(roots["hpc26"], S.hpc26())})}
+                                          **R.steps_from(roots["hpc26"], S.hpc26())}),
+                "hpc31": lambda: S.hpc31({**R.steps_from(roots["hpc26"], S.hpc26()), **R.steps_from(roots["hpc28"], S.hpc28())})}
     for name, root in roots.items():
         if not (root / "runs").exists():
             continue

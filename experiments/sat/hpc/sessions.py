@@ -77,6 +77,13 @@ CONFIGS = {
     "revised_avg": ("m7", "fo_mean,line,orbit_avg", "修订后的方法（也评估一个轨道周期的平均模型）"),
     "all_avg": ("m7", "line,orbit_avg", "修订后的方法，一阶部分除以全部参与者（也评估一个轨道周期的平均模型）"),
 }
+# 2026-12-05 (hpc31): ablations of the revised method with HO-FL's rule (the ladder of the GPU satellites' memory, and
+# without the forward-only satellites), at its step.
+CONFIGS.update({
+    "all_noz": ("m7", "line,no_z", "修订后的方法（一阶部分除以全部参与者），去掉推理芯片卫星"),
+    "all_hmore": ("m7", "line,hmore", "修订后的方法（一阶部分除以全部参与者），GPU 卫星显存多一档"),
+    "all_hless": ("m7", "line,hless", "修订后的方法（一阶部分除以全部参与者），GPU 卫星显存少一档"),
+})
 AVERAGED_OF = {"ideal_avg": "ideal", "backbone_avg": "backbone", "per_node_avg": "per_node", "revised_avg": "revised", "all_avg": "revised_all"}
 GROUND_THREE = ["cambridge", "punta_arenas", "hartebeesthoek"]   # the three stations of config.GROUND_STATIONS
 
@@ -1335,7 +1342,52 @@ def hpc30(steps):
     return Session("hpc30", "卫星提供的模型：一个轨道周期的平均", tuple(runs), (), (), notes)
 
 
+# --- hpc31: the regime map and the ablations with HO-FL's rule, to five seeds (2026-12-05) ---------------------------------
+
+
+def hpc31(steps):
+    """The revised method with HO-FL's rule and its two in-orbit baselines under the same rule (hybrid by node, the
+    static version), completed to five seeds where hpc27 and hpc29 ran three: within-plane spreads 0.1 and 0.5 on
+    RESISC45 with the head rule and backbone satellites invited with probability 0.1 and 0.05 (seeds 45, 46), and the
+    spread 100 (nearly even planes; seeds 42 to 46). The ablations under the same rule: without the forward-only
+    satellites (the usual data and spreads 0.1 and 0.5, head rule, five seeds) and the ladder of the GPU satellites'
+    memory at spread 0.1 (one step more, one and two less; three seeds), all at the method's step. The ideal and the
+    backbone do not depend on the rule; their runs are in hpc5, hpc8, hpc9, hpc11, hpc14 and hpc23. ``steps``: hpc26's
+    and hpc28's."""
+    needed = [("t3", key) for key in ("revised_all", "revised_all+hr", "per_node_all+hr", "static_all", "static_all+hr")]
+    needed += [("t3", f"per_node_all+pib{pi_b:g}") for pi_b in SCARCE_TUNED]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc26's and hpc28's roots")
+    runs = []
+    for alpha in (0.1, 0.5, 100.0):
+        for config in ("revised_all", "per_node_all", "static_all"):
+            for seed in (SEEDS if alpha == 100.0 else SEEDS[3:]):
+                runs.append(Run(run_label("t3", config, head_rows=True, seed=seed) + f"-sa{alpha:g}", "t3", config, seed=seed, eval_split="test",
+                                head_rows=True, satellite_alpha=alpha, server_lr=steps["t3", config + "+hr"]))
+    for pi_b in SCARCE_TUNED:
+        for seed in SEEDS[3:]:
+            runs.append(Run(run_label("t3", "revised_all", pi_b=pi_b, seed=seed), "t3", "revised_all", seed=seed, eval_split="test", pi_b=pi_b,
+                            server_lr=steps["t3", "revised_all"]))
+            runs.append(Run(run_label("t3", "per_node_all", pi_b=pi_b, seed=seed) + "-retuned", "t3", "per_node_all", seed=seed,
+                            eval_split="test", pi_b=pi_b, server_lr=steps["t3", f"per_node_all+pib{pi_b:g}"]))
+            runs.append(Run(run_label("t3", "static_all", pi_b=pi_b, seed=seed), "t3", "static_all", seed=seed, eval_split="test", pi_b=pi_b,
+                            server_lr=steps["t3", "static_all"]))
+    for alpha in (None, 0.1, 0.5):
+        for seed in SEEDS:
+            runs.append(Run(run_label("t3", "all_noz", head_rows=True, seed=seed) + (f"-sa{alpha:g}" if alpha else ""), "t3", "all_noz",
+                            seed=seed, eval_split="test", head_rows=True, satellite_alpha=alpha, server_lr=steps["t3", "revised_all+hr"]))
+    for config in ("all_hmore", "all_hless", "all_hless2"):
+        for seed in SEEDS[:3]:
+            runs.append(Run(run_label("t3", config, head_rows=True, seed=seed) + "-sa0.1", "t3", config, seed=seed, eval_split="test",
+                            head_rows=True, satellite_alpha=0.1, server_lr=steps["t3", "revised_all+hr"]))
+    notes = ("RESISC45，测试集，24 个仿真小时；一阶部分都照 HO-FL 的规则除以全部参与者，步长是 hpc26、hpc28 选的（按节点混合在强星稀缺时用为稀缺重选的步长）。",
+             "面内数据差异 α=0.1、0.5 和强星受邀 0.1、0.05 补种子 45、46（种子 42 到 44 在 hpc27、hpc29）；α=100（面内几乎一样）五个种子都在这里。",
+             "消融（都用我们的方法的步长）：去掉推理芯片卫星，常规数据和 α=0.1、0.5，五个种子；GPU 卫星显存多一档、少一档、少两档，α=0.1，三个种子。")
+    return Session("hpc31", "HO-FL 的一阶规则：适用范围图补到五个种子，消融", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
-            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30}
+            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31}
