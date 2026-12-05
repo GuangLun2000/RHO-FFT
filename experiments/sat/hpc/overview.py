@@ -853,6 +853,73 @@ def reach_figure(plt, found, out, results):
     return summary
 
 
+def class_shares(manifests, out):
+    """From partition manifests (``<cache>/sat/manifests/t3-*.json``, copied from the cluster), the share of every
+    class's training examples held by each kind of satellite, written to ``out/class_shares.json`` so that the
+    figure can be drawn again without the manifests."""
+    shares = {}
+    for path in sorted(Path(manifests).glob("t3-*.json")):
+        manifest = json.loads(path.read_text())
+        classes = manifest["classes"]
+        held = {kind: [0] * len(classes) for kind in "BHZ"}
+        for record in manifest["satellites"]:
+            for index, count in enumerate(record["label_counts"]):
+                held[record["kind"]][index] += count
+        total = [sum(held[kind][index] for kind in "BHZ") for index in range(len(classes))]
+        shares[path.stem] = {"classes": classes, "examples": total,
+                             **{kind: [held[kind][index] / total[index] if total[index] else None for index in range(len(classes))] for kind in "BHZ"}}
+    (out / "class_shares.json").write_text(json.dumps(shares, indent=1) + "\n", encoding="utf-8")
+    return shares
+
+
+CLASS_PANELS = (("sa0.1", "hpc9", "-sa0.1", "Within-plane α=0.1"), ("sa0.5", "hpc9", "-sa0.5", "Within-plane α=0.5"), ("", "hpc5", "", "Usual data (α=5)"))
+
+
+def classes_figure(plt, found, out, results):
+    """Who learns the classes the backbone satellites barely hold (RESISC45, head rule, seeds 42 to 44): the classes
+    of every seed in bins of the share of their training examples that backbone satellites hold, and the mean
+    accuracy on them after a day. Needs ``class_shares.json`` (``--manifests``)."""
+    path = out / "class_shares.json"
+    if not path.exists():
+        return None
+    shares = json.loads(path.read_text())
+    bins = ((0.0, 0.02, "<2%"), (0.02, 0.05, "2-5%"), (0.05, 0.1, "5-10%"), (0.1, 0.2, "10-20%"), (0.2, 1.01, "≥20%"))
+    figure, axes = plt.subplots(1, len(CLASS_PANELS), figsize=(4.6 * len(CLASS_PANELS), 3.8), squeeze=False)
+    summary = {}
+    for axis, (tag, session, suffix, title) in zip(axes[0], CLASS_PANELS):
+        counts = None
+        for config in ("ideal", "revised", "per_node", "backbone"):
+            points = []
+            for seed in (42, 43, 44):
+                key = f"t3-base-{tag}-s{seed}" if tag else f"t3-base-s{seed}"
+                evals = results / session / "runs" / f"t3-{config}-hr-s{seed}{suffix}" / "eval.jsonl"
+                if key not in shares or not evals.exists():
+                    continue
+                rows = [row for row in R.read_jsonl(evals) if not row.get("final")]
+                accuracy = ((rows[-1].get("groups") or [{}])[0]).get("per_class_accuracy") or []
+                points += [(shares[key]["B"][index], 100 * value) for index, value in enumerate(accuracy) if value is not None and shares[key]["B"][index] is not None]
+            if not points:
+                continue
+            colour, marker, _ = COLOURS[config]
+            means = [(index, statistics.mean(y for x, y in points if lo <= x < hi), sum(lo <= x < hi for x, _ in points))
+                     for index, (lo, hi, _) in enumerate(bins) if any(lo <= x < hi for x, _ in points)]
+            axis.plot([i for i, _, _ in means], [y for _, y, _ in means], color=colour, marker=marker, linewidth=2.2 if config == "revised" else 1.3,
+                      label=SHORT[config])
+            counts = counts or {i: n for i, _, n in means}
+            summary[f"{tag or 'sa5'}:{config}"] = [{"bin": bins[i][2], "mean_accuracy": y, "classes": n} for i, y, n in means]
+        axis.set_xticks(range(len(bins)))
+        axis.set_xticklabels([f"{label}\n({counts.get(i, 0)} classes)" if counts else label for i, (_, _, label) in enumerate(bins)], fontsize=7)
+        axis.set_ylim(0, 102)
+        axis.set_xlabel("Share of a class's training examples held by backbone satellites")
+        axis.set_ylabel("Accuracy on the class after a day (%)")
+        axis.set_title(f"RESISC45, head rows, {title}\n(45 classes × 3 seeds)", fontsize=8)
+        axis.legend(fontsize=6, loc="lower right")
+    figure.tight_layout()
+    figure.savefig(out / "classes.png")
+    plt.close(figure)
+    return summary
+
+
 def fault_figure(plt, found, out, name="e3", filename="faults.png"):
     """E3 in two panels: the test accuracy after a day under every fault, with and without protection (a diverged run
     is counted apart and named above its bar), and the curves of the worst faults on seed 42 with the number of
@@ -975,9 +1042,12 @@ def topology_figure(plt, results, out):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--results", type=Path, default=Path("colab_results_feedback/4_HPC_results"))
+    parser.add_argument("--manifests", type=Path, help="partition manifests (t3-*.json) to refresh overview/class_shares.json from")
     args = parser.parse_args(argv)
     out = args.results / "overview"
     out.mkdir(parents=True, exist_ok=True)
+    if args.manifests:
+        class_shares(args.manifests, out)
     found = sessions(args.results)
     plt = setup()
     summary = {"sessions": {name: {"runs": len(data["runs"]), "completed": sum(result["status"] == "COMPLETED" for result in data["runs"].values()),
@@ -990,6 +1060,7 @@ def main(argv=None):
                           ("faults_t3", lambda: fault_figure(plt, found, out, "e3r", "faults_t3.png")),
                           ("two_days", lambda: long_figure(plt, found, out)), ("ladder", lambda: ladder_figure(plt, found, out)),
                           ("reach", lambda: reach_figure(plt, found, out, args.results)),
+                          ("classes", lambda: classes_figure(plt, found, out, args.results)),
                           ("headline", lambda: headline_figure(plt, found, out)),
                           ("topology", lambda: topology_figure(plt, args.results, out))):
         summary[name] = builder()
