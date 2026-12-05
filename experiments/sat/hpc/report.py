@@ -108,7 +108,16 @@ def select(tuning, results, rule="grid"):
     1, 3 and 10; while the best is the largest step counted so far, the next larger step is counted too. The stepwise
     rule was a way to save runs; with every run made, it can stop at a noisy dip (3 better than 10, 30 best of all)
     and then chooses a step far from the best for that configuration. Both are reported; every configuration gets
-    the same rule. A run that did not complete takes no part; a tie goes to the smaller step."""
+    the same rule. A run that did not complete takes no part; a tie goes to the smaller step.
+
+    ``rule="day"`` (an alternative examined in hpc38, 2026-12-05): the highest mean over the whole validation curve
+    instead of the last three evaluations, over the whole grid; a satellite serves its model all day long."""
+    if rule == "day":
+        days = {step: (results[label]["auc"] if results[label]["status"] == "COMPLETED" else None) for step, label in tuning.labels}
+        counted = {step: score for step, score in days.items() if score is not None}
+        if not counted:
+            return None, days, "没有完成的运行"
+        return max(sorted(counted), key=lambda step: counted[step]), days, ""
     scores = {step: (results[label]["last3"] if results[label]["status"] == "COMPLETED" else None) for step, label in tuning.labels}
     grid = sorted(scores)
     if rule == "grid":
@@ -140,13 +149,24 @@ def select(tuning, results, rule="grid"):
     return best, scores, "；".join(notes)
 
 
-def steps_from(root, session=None):
+def steps_from(root, session=None, rule="grid"):
     """The selected server step of every tuned configuration of a session (hpc1 by default) whose runs are under
-    ``root``: ``{(task, config): step}``; a configuration tuned with the head rule is ``config + "+hr"``."""
+    ``root``: ``{(task, config): step}``; a configuration tuned with the head rule is ``config + "+hr"``. ``rule``:
+    as in ``select``."""
     session = session or S.hpc1()
     results = {run.label: read_run(root, run) for run in session.runs}
     return {(tuning.task, tuning.config): step for tuning in session.tunings
-            for step in [select(tuning, results)[0]] if step is not None}
+            for step in [select(tuning, results, rule)[0]] if step is not None}
+
+
+def steps_of_five(roots, rule="grid"):
+    """The steps of every configuration of the main comparison from the roots of hpc2, hpc4, hpc26, hpc28 and hpc32
+    (a list of five), selected by ``rule`` (as in ``select``). hpc32 is built with the brief's steps of hpc26 and
+    hpc28 (its other runs use them); its grids are read with ``rule``."""
+    method, baselines = steps_from(roots[2], S.hpc26()), steps_from(roots[3], S.hpc28())
+    built = S.hpc32({**method, **baselines})
+    return {**steps_from(roots[0], S.hpc2(), rule), **steps_from(roots[1], S.hpc4(), rule), **steps_from(roots[2], S.hpc26(), rule),
+            **steps_from(roots[3], S.hpc28(), rule), **steps_from(roots[4], built, rule)}
 
 
 def previous_runs(session, root, previous_root):
@@ -535,6 +555,9 @@ def main(argv=None):
         method, baselines = steps_from(third, S.hpc26()), steps_from(fourth, S.hpc28())
         session = S.hpc37({**steps_from(first, S.hpc2()), **steps_from(second, S.hpc4()), **method, **baselines,
                            **steps_from(fifth, S.hpc32({**method, **baselines}))})
+    elif args.session == "hpc38":
+        roots = str(args.tuned_from).split("+")
+        session = S.hpc38(steps_of_five(roots), steps_of_five(roots, "day"))
     elif args.session == "hpc23":
         first, second = str(args.tuned_from).split("+")
         session = S.hpc23({**steps_from(first, S.hpc4()), **steps_from(second, S.hpc13())})

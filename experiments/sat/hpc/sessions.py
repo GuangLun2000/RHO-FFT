@@ -1656,8 +1656,54 @@ def hpc37(steps):
     return Session("hpc37", "两个仿真日：领先是否随时间变大（三个任务，五个种子）", tuple(runs), (), (), notes)
 
 
+# --- hpc38: the server step selected by the day average instead of the last three evaluations (2026-12-05) -----------
+
+
+def hpc38(steps, day_steps):
+    """The step protocol read another way. The brief selects the server step by the last three evaluations of a
+    validation run (section 10.2). A satellite serves its model all day, and on HumAID that rule picks 100 for our
+    method, hybrid by node and the backbone, which then predict one class for the first hours (hpc27) before they
+    recover. Selected instead by the mean over the whole validation curve, from the same grids and by the same rule
+    for every configuration (``day_steps``; ``steps`` are the brief's), the steps of the main comparison change only on
+    HumAID (those three, 100 to 30), for the static version on RESISC45 without the head rule (100 to 30) and for our
+    method on EuroSAT with the head rule (30 to 10, not a row of the main comparison, not run). Test runs, one simulated
+    day, five seeds, every run also evaluating the served average: on HumAID (usual and within-plane spread 0.1) the
+    configurations whose step changes, at the new step; on RESISC45 without the head rule every configuration at the
+    brief's step (the served reading of that row is missing) and the static version at its new step too."""
+    configs = ("all_avg", "per_node_all_avg", "static_all_avg", "backbone_avg", "ideal_avg")
+
+    def key(task, config):
+        return task, SERVED_OF[config]
+
+    missing = [key(task, config) for task in ("t1", "t3") for config in configs for table in (steps, day_steps) if key(task, config) not in table]
+    if missing:
+        raise KeyError(f"no selected server step for {sorted(set(missing))}: give the roots of hpc2, hpc4, hpc26, hpc28 and hpc32")
+    runs = []
+    for alpha in (None, 0.1):
+        for config in configs:
+            k = key("t1", config)
+            if day_steps[k] == steps[k]:
+                continue   # the same step under both rules: those runs exist (hpc27, hpc30, hpc34, hpc35)
+            for seed in SEEDS:
+                label = run_label("t1", config, server_lr=day_steps[k], seed=seed) + (f"-sa{alpha:g}" if alpha is not None else "")
+                runs.append(Run(label, "t1", config, seed=seed, eval_split="test", satellite_alpha=alpha, server_lr=day_steps[k]))
+    for config in configs:
+        k = key("t3", config)
+        for step in sorted({steps[k], day_steps[k]}):
+            for seed in SEEDS:
+                label = run_label("t3", config, server_lr=None if step == steps[k] else step, seed=seed)
+                runs.append(Run(label, "t3", config, seed=seed, eval_split="test", server_lr=step))
+    main = {SERVED_OF[config] + rows for config in configs for rows in ("", "+hr")}
+    changed = "，".join(f"{TASK_NAMES[task]} {config} {steps[task, config]:g} → {day_steps[task, config]:g}" for task, config in sorted(day_steps)
+                       if config in main and (task, config) in steps and steps[task, config] != day_steps[task, config])
+    notes = ("测试集，24 个仿真小时，种子 42 到 46；每次运行同时评估复本和卫星提供的平均模型。",
+             "选步长的另一种读法：同样的验证集网格、对所有配置同样的规则，但按整条验证曲线的平均（而不是最后三次评估）选。变了的步长：" + changed + "。",
+             "HumAID（常规和面内差异 0.1）上步长变了的配置在新步长下重跑；RESISC45 不加分类头平均时，所有配置在实现说明的步长下补上平均模型的读数，静态分界另在新步长下跑一次。")
+    return Session("hpc38", "按全天平均选步长：HumAID 和 RESISC45（不加分类头平均）", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
-            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37}
+            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38}
