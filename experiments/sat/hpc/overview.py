@@ -556,7 +556,7 @@ def headline_figure(plt, found, out):
     axis.set_yticklabels([names.get(config, SHORT.get(config, config)) for config, _, _ in rows], fontsize=7)
     axis.set_xlim(max(0, min(mean for _, mean, _ in rows) - 10), 100)
     axis.set_xlabel("Test accuracy after a day (%)")
-    axis.set_title("(d) RESISC45, head rows: other ways to aggregate", fontsize=9)
+    axis.set_title("(d) Ways to aggregate (RESISC45, head rows)", fontsize=9, loc="right")
     summary["aggregation"] = {config: mean for config, mean, _ in rows}
     figure.tight_layout()
     figure.savefig(out / "headline.png", dpi=150)
@@ -793,6 +793,109 @@ def ladder_figure(plt, found, out):
     axis.legend(fontsize=6)
     figure.tight_layout()
     figure.savefig(out / "ladder.png")
+    plt.close(figure)
+    return summary
+
+
+SHRINK_PAIRS = (   # (text, task, head rows, backbone invitation, within-plane spread, three stations, ours, compared with)
+    ("RESISC45", "t3", False, None, None, False, "revised_shrink", "revised"),
+    ("RESISC45, head rows", "t3", True, None, None, False, "revised_shrink", "revised"),
+    ("EuroSAT", "t2", False, None, None, False, "revised_shrink", "revised"),
+    ("HumAID", "t1", False, None, None, False, "revised_shrink", "revised"),
+    ("RESISC45, head rows, spread 0.1", "t3", True, None, 0.1, False, "revised_shrink", "revised"),
+    ("RESISC45, head rows, spread 0.5", "t3", True, None, 0.5, False, "revised_shrink", "revised"),
+    ("EuroSAT, spread 0.1", "t2", False, None, 0.1, False, "revised_shrink", "revised"),
+    ("EuroSAT, spread 0.5", "t2", False, None, 0.5, False, "revised_shrink", "revised"),
+    ("HumAID, spread 0.1", "t1", False, None, 0.1, False, "revised_shrink", "revised"),
+    ("RESISC45, backbone invited 0.1", "t3", False, 0.1, None, False, "revised_shrink", "revised"),
+    ("RESISC45, backbone invited 0.05", "t3", False, 0.05, None, False, "revised_shrink", "revised"),
+    ("EuroSAT, backbone invited 0.1", "t2", False, 0.1, None, False, "revised_shrink", "revised"),
+    ("EuroSAT, backbone invited 0.05", "t2", False, 0.05, None, False, "revised_shrink", "revised"),
+    ("RESISC45, GPU sats 2 memory steps less, backbone 0.1", "t3", False, 0.1, None, False, "shrink_hless2", "revised_hless2"),
+    ("Ground, 1 station: vs mean over senders", "t3", True, None, None, False, "ground_shrink", "ground_revised"),
+    ("Ground, 1 station: vs HO-FL's rule", "t3", True, None, None, False, "ground_shrink", "ground"),
+    ("Ground, 3 stations: vs mean over senders", "t3", True, None, None, True, "ground_shrink", "ground_revised"),
+    ("Ground, 3 stations: vs HO-FL's rule", "t3", True, None, None, True, "ground_shrink", "ground"),
+)
+
+
+def shrink_figure(plt, found, out, results):
+    """The first-order mean shrunk by the measured noise scale against the mean over the senders (and on the ground
+    against HO-FL's rule): (a) paired differences over the seeds every pair shares (one simulated day, test split,
+    each configuration at its step selected with the usual data, no re-selection for a regime); (b) the noise scale
+    the rounds measured, in orbit and on the ground (RESISC45 with the head rule, median over the seeds)."""
+    if "hpc25" not in found:
+        return None
+    values, where = {}, {}
+    for name, (session, data) in found.items():
+        for run in session.runs:
+            if run.hours != 24.0 or run.eval_split != "test" or run.faults or run.label.endswith("-retuned") or run.zonly:
+                continue
+            result = data["runs"].get(run.label)
+            if not R.usable(result):
+                continue
+            key = (run.task, run.config, run.head_rows, run.pi_b, run.satellite_alpha, run.gs3)
+            if run.seed not in values.setdefault(key, {}):
+                values[key][run.seed] = 100 * result["final"]
+                where[key, run.seed] = (name, run.label)
+    rows, summary = [], {}
+    for text, task, rule, pi_b, alpha, gs3, ours, other in SHRINK_PAIRS:
+        a = values.get((task, ours, rule, pi_b, alpha, gs3), {})
+        b = values.get((task, other, rule, pi_b, alpha, gs3), {})
+        seeds = sorted(set(a) & set(b))
+        if len(seeds) < 2:
+            continue
+        diffs = [a[seed] - b[seed] for seed in seeds]
+        mean = statistics.mean(diffs)
+        se = statistics.stdev(diffs) / len(diffs) ** 0.5
+        holds = all(d > 0 for d in diffs) and mean > 2 * se
+        reverse = all(d < 0 for d in diffs) and -mean > 2 * se
+        rows.append((text, mean, se, holds, reverse, len(seeds)))
+        summary[text] = {"seeds": seeds, "ours": statistics.mean(a[s] for s in seeds), "other": statistics.mean(b[s] for s in seeds),
+                         "diffs": diffs, "mean": mean, "se": se, "holds": holds, "reversed": reverse,
+                         "runs": [where[(task, ours, rule, pi_b, alpha, gs3), s] for s in seeds]}
+    if not rows:
+        return None
+    figure, axes = plt.subplots(1, 2, figsize=(14.0, 0.32 * len(rows) + 1.6), gridspec_kw={"width_ratios": [1.5, 1.0]})
+    axis = axes[0]
+    for index, (text, mean, se, holds, reverse, n) in enumerate(reversed(rows)):
+        colour = "#0097a7" if holds else ("#c0392b" if reverse else "#b0bec5")
+        axis.barh(index, mean, xerr=2 * se, color=colour, capsize=2)
+        axis.text(max(mean + 2 * se, 0) + 0.4, index, f"{mean:+.1f} ({n})", va="center", fontsize=7)
+    axis.axvline(0, color="#333333", linewidth=0.8)
+    axis.set_yticks(range(len(rows)))
+    axis.set_yticklabels([row[0] for row in reversed(rows)], fontsize=7)
+    axis.set_xlabel("Noise-shrunk mean minus the compared rule (points, ±2 SE; seeds in brackets)")
+    axis.set_title("(a) Paired difference after a day (teal: holds for every seed, red: reversed)", fontsize=9)
+    axis = axes[1]
+    curves = (("In orbit", "t3-revised_shrink-hr-s{}", "#0097a7"), ("Ground, 3 stations", "t3-ground_shrink-3gs-hr-s{}", "#555555"),
+              ("Ground, 1 station", "t3-ground_shrink-hr-s{}", "#999999"))
+    drawn = False
+    for text, pattern, colour in curves:
+        per_round = {}
+        for seed in range(42, 47):
+            path = results / "hpc25" / "runs" / pattern.format(seed) / "rounds.jsonl"
+            if not path.exists():
+                continue
+            for line in path.read_text().splitlines():
+                row = json.loads(line)
+                scale = (row.get("search") or {}).get("noise_scale")
+                per_round.setdefault(row["round"], []).append(scale if scale is not None else float("inf"))
+        if not per_round:
+            continue
+        hours = [r / 6.0 for r in sorted(per_round)]
+        medians = [statistics.median(per_round[r]) for r in sorted(per_round)]
+        smooth = [statistics.median(medians[max(0, i - 3):i + 4]) for i in range(len(medians))]
+        axis.plot(hours, [min(v, 1e3) for v in smooth], color=colour, label=text)
+        drawn = True
+    if drawn:
+        axis.set_yscale("log")
+        axis.set_xlabel("Simulated hour")
+        axis.set_ylabel("Measured noise scale B (median over seeds)")
+        axis.set_title("(b) How many senders a mean needs before signal equals noise", fontsize=9)
+        axis.legend(fontsize=7)
+    figure.tight_layout()
+    figure.savefig(out / "shrink.png")
     plt.close(figure)
     return summary
 
@@ -1065,6 +1168,7 @@ def main(argv=None):
                           ("two_days", lambda: long_figure(plt, found, out)), ("ladder", lambda: ladder_figure(plt, found, out)),
                           ("reach", lambda: reach_figure(plt, found, out, args.results)),
                           ("classes", lambda: classes_figure(plt, found, out, args.results)),
+                          ("shrink", lambda: shrink_figure(plt, found, out, args.results)),
                           ("headline", lambda: headline_figure(plt, found, out)),
                           ("topology", lambda: topology_figure(plt, args.results, out))):
         summary[name] = builder()

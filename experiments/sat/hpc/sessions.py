@@ -1081,7 +1081,8 @@ def hpc25(steps):
     """The runs hpc24 selected steps for, test split, one simulated day, at the step selected with the usual data
     (no re-selection for a regime, which a deployment could not do): the main table (RESISC45 with and without the
     head rule, EuroSAT, HumAID; five seeds), the regimes where the mean over the senders swung or collapsed (RESISC45
-    within-plane spreads 0.1 and 0.5 with the head rule; backbone satellites invited with probability 0.1 and 0.05 on
+    within-plane spreads 0.1 and 0.5 with the head rule, EuroSAT 0.1 and 0.5, HumAID 0.1, whose curves swing most under
+    the mean over the senders; backbone satellites invited with probability 0.1 and 0.05 on
     RESISC45 and EuroSAT; the hybrid satellites two memory steps short with probability 0.1; three seeds), and the
     ground server with the same aggregation (one and three stations, head rule, five seeds). ``steps``: hpc24's."""
     keys = [("t3", "revised_shrink"), ("t3", "revised_shrink+hr"), ("t2", "revised_shrink"), ("t1", "revised_shrink"),
@@ -1098,6 +1099,11 @@ def hpc25(steps):
         for seed in SEEDS[:3]:
             runs.append(Run(run_label("t3", "revised_shrink", head_rows=True, seed=seed) + f"-sa{alpha:g}", "t3", "revised_shrink", seed=seed,
                             eval_split="test", head_rows=True, satellite_alpha=alpha, server_lr=steps["t3", "revised_shrink+hr"]))
+    for task, alphas in (("t2", (0.1, 0.5)), ("t1", (0.1,))):   # where the mean over the senders swings most (hpc6, hpc10)
+        for alpha in alphas:
+            for seed in SEEDS[:3]:
+                runs.append(Run(run_label(task, "revised_shrink", seed=seed) + f"-sa{alpha:g}", task, "revised_shrink", seed=seed,
+                                eval_split="test", satellite_alpha=alpha, server_lr=steps[task, "revised_shrink"]))
     for task in ("t3", "t2"):
         for pi_b in SCARCE_TUNED:
             for seed in SEEDS[:3]:
@@ -1111,8 +1117,8 @@ def hpc25(steps):
             runs.append(Run(run_label("t3", "ground_shrink", head_rows=True, seed=seed, gs3=gs3), "t3", "ground_shrink", seed=seed,
                             eval_split="test", head_rows=True, gs3=gs3, server_lr=steps["t3", "ground_shrink+hr" + ("+3gs" if gs3 else "")]))
     notes = ("测试集，24 个仿真小时；步长都是 hpc24 在常规数据上选的，面内数据差异、强星稀缺、显存少两档时不重新选（部署时做不到）。",
-             "主表：RESISC45（分类头平均与否）、EuroSAT、HumAID，种子 42 到 46；面内数据差异 α=0.1、0.5（分类头平均）、强星受邀概率 0.1、0.05"
-             "（RESISC45 和 EuroSAT）、GPU 卫星显存少两档且强星受邀 0.1，种子 42 到 44；地面服务器版 1 个和 3 个地面站（分类头平均），种子 42 到 46。",
+             "主表：RESISC45（分类头平均与否）、EuroSAT、HumAID，种子 42 到 46；面内数据差异 α=0.1、0.5（RESISC45 分类头平均、EuroSAT）和 α=0.1（HumAID）、"
+             "强星受邀概率 0.1、0.05（RESISC45 和 EuroSAT）、GPU 卫星显存少两档且强星受邀 0.1，种子 42 到 44；地面服务器版 1 个和 3 个地面站（分类头平均），种子 42 到 46。",
              "对照（同样的种子）在主表（hpc5、hpc8 等）、hpc3、hpc8、hpc9、hpc12、hpc18、hpc20、hpc21 里，由分析脚本配对比较。")
     return Session("hpc25", "按测出的噪声收缩的一阶平均：测试集", tuple(runs), (), (), notes)
 
