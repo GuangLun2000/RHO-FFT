@@ -607,10 +607,48 @@ def test_trend_probes_and_extends_along_an_average_of_the_steps():
             resolve("m7", variants)
 
 
+def test_back_probes_behind_the_model_and_may_undo_part_of_the_last_step():
+    """``back``: the probes sit one previous step behind, at and one ahead of the model; a minimum behind gives a
+    negative coefficient, and the extension takes back that share of the previous step (at most all of it), less
+    what the fresh step already takes back. Without ``back`` nothing changes."""
+    from types import SimpleNamespace
+
+    assert step_length([1.0, 0.5, 1.0], back=True) == (0.0, "minimum between the probes")
+    assert step_length([2.0, 1.0, 0.5], back=True) == (1.0, "minimum beyond the last probe")     # parabola minimum at 1.5
+    assert step_length([0.5, 1.0, 2.0], back=True) == (-1.0, "minimum behind the first probe")   # at -1.5
+    alpha, case = step_length([0.9, 1.0, 1.5], back=True)                                       # slope 0.3, curvature 0.4
+    assert alpha == pytest.approx(-0.75) and case == "minimum between the probes"
+    assert step_length([1.0, 1.2, 0.9], back=True) == (1.0, "minimum beyond the last probe")     # concave: the lower end
+    assert step_length([1.0, 1.0, 1.0], back=True)[0] == 0.0 and step_length([1.0, float("nan"), 1.0], back=True) == (0.0, "no valid probes")
+    assert step_length([1.0, 0.5, 1.0]) == (1.0, "minimum between the probes")                   # the default probes 0, 1, 2
+    name = "m.layers.0.w"
+    previous = {name: torch.tensor([1.0, 0.0])}
+    assert extension({name: torch.tensor([0.2, 1.0])}, previous, -0.5, back=True) == pytest.approx((-0.5, 0.2))
+    assert extension({name: torch.tensor([-0.3, 1.0])}, previous, -0.5, back=True) == pytest.approx((-0.2, -0.3))
+    assert extension({name: torch.tensor([0.0, 1.0])}, previous, -3.0, back=True)[0] == -1.0
+    assert extension({name: torch.tensor([0.0, 1.0])}, previous, -0.5)[0] == 0.0                # never negative without back
+    assert extension({name: torch.tensor([0.2, 1.0])}, previous, 0.7, back=True) == extension({name: torch.tensor([0.2, 1.0])}, previous, 0.7)
+    # One round with a previous step: the probes say the last step went too far, and half of it is taken back.
+    groups = Groups({name: torch.zeros(2)}, planes=1)
+    delivery = SimpleNamespace(beacons={0}, on_time={0}, zo_received={1})
+    method = resolve("m7", ["fo_mean", "line", "back"])
+    assert method.back and not resolve("m7", ["fo_mean", "line"]).back
+    report = SimpleNamespace(delta={name: torch.tensor([1.0, 0.0])}, cut=0, zo=False)
+    advance(groups, {0: report}, delivery, None, method, 1.0, probes={1: {"losses": [1.0, 1.0, 1.0], "examples": 1}})
+    report = SimpleNamespace(delta={name: torch.tensor([0.0, 1.0])}, cut=0, zo=False)
+    _, found = advance(groups, {0: report}, delivery, None, method, 1.0, probes={1: {"losses": [1.0, 1.0, 3.0], "examples": 1}})   # minimum at -0.5
+    assert found["alpha"] == pytest.approx(-0.5) and found["beta"] == pytest.approx(-0.5) and found["points"] == [-1.0, 0.0, 1.0]
+    assert groups.state(0)[name].tolist() == pytest.approx([0.5, 1.0])
+    for variants in (["back"], ["fo_mean", "back"], ["fo_mean", "line", "mom90", "back"], ["fo_mean", "line", "zo_zeroed", "back"],
+                     ["fo_mean", "line", "trend", "back"]):
+        with pytest.raises(ValueError):
+            resolve("m7", variants)
+
+
 VARIANT_RUNS_NEW = {"m7 line_b": ("m7", "fo_mean,line_b"), "m7 line mom90": ("m7", "fo_mean,line,mom90"),
                     "m2 mom90": ("m2", "mom90"), "m7 line head_rows": ("m7", "fo_mean,line,head_rows"),
                     "m0 zonly head_rows": ("m0", "zonly,head_rows"), "m7 line mom90 restart": ("m7", "fo_mean,line,mom90,restart"),
-                    "m7 line trend": ("m7", "fo_mean,line,trend")}
+                    "m7 line trend": ("m7", "fo_mean,line,trend"), "m7 line back": ("m7", "fo_mean,line,back")}
 
 
 @pytest.fixture(scope="module")
@@ -654,6 +692,12 @@ def test_new_variants_keep_the_runs_paired_and_do_what_they_say(runs, variant_ru
     trended = rounds["m7 line trend"]
     assert trended[1]["search"]["loss"] == measured[1]["search"]["loss"] and trended[2]["search"]["loss"] != measured[2]["search"]["loss"]
     assert new_variant_runs["m7 line trend"][1]["final_parameter_sha256"] != variant_runs["m7 line"][1]["final_parameter_sha256"]
+    # Back: the same rounds and reports; the probes sit at -1, 0, 1 (so the second round's differ) and the coefficient
+    # may be negative.
+    backed = rounds["m7 line back"]
+    assert [row["search"]["reports"] for row in backed] == [row["search"]["reports"] for row in measured]
+    assert all(row["search"]["points"] == [-1.0, 0.0, 1.0] and -1.0 <= row["search"]["beta"] <= 1.0 for row in backed)
+    assert backed[1]["search"]["loss"] != measured[1]["search"]["loss"] and backed[1]["search"]["loss"][2] == measured[1]["search"]["loss"][1]
     # Momentum on the backbone-only method: the first two rounds are the plain method's, later ones are not.
     plain = read_jsonl(Path(runs["m2"][0].output) / "rounds.jsonl")
     assert [row["task_loss"] for row in rounds["m2 mom90"][:2]] == [row["task_loss"] for row in plain[:2]]

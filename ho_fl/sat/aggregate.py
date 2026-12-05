@@ -38,7 +38,7 @@ import torch
 from ..aggregation import Update, apply
 from ..model import HEAD_BLOCK, block_index
 from ..replay import replay_client
-from .client import zo_packet
+from .client import PROBE_POINTS_BACK, zo_packet
 
 
 class Groups:
@@ -248,9 +248,11 @@ def weigh_terms(state, terms, method, seen=None):
 MAX_STEPS = 2.0   # the farthest point a forward-only satellite probes, in previous global updates: the search never goes beyond it
 
 
-def step_length(losses):
+def step_length(losses, back=False):
     """How many previous global updates further the pooled loss of the forward-only satellites is smallest, from
     its values at 0, 1 and 2 of them (``client.PROBE_POINTS``): ``(alpha, case)`` with ``alpha`` in [0, 2].
+    With ``back`` (variant ``back``) the values are at -1, 0 and 1 (``client.PROBE_POINTS_BACK``) and ``alpha`` lies
+    in [-1, 1]: below 0 when the loss is smallest behind the model, that is, when the last step went too far.
 
     A parabola through the three values has the slope ``g = (-3 L0 + 4 L1 - L2) / 2`` at 0 and the curvature
     ``c = L2 - 2 L1 + L0``. Going on pays only downhill (g < 0); the minimum is at ``-g / c`` when the parabola
@@ -259,6 +261,19 @@ def step_length(losses):
     """
     if losses is None or len(losses) != 3 or not all(math.isfinite(value) for value in losses):
         return 0.0, "no valid probes"
+    if back:   # a parabola through -1, 0 and 1: slope (L1 - L-1) / 2 and curvature L1 - 2 L0 + L-1 at 0
+        behind, here, ahead = losses
+        slope, curvature = (ahead - behind) / 2.0, ahead - 2.0 * here + behind
+        if curvature > 0:
+            alpha = -slope / curvature
+            if alpha >= 1.0:
+                return 1.0, "minimum beyond the last probe"
+            if alpha <= -1.0:
+                return -1.0, "minimum behind the first probe"
+            return alpha, "minimum between the probes"
+        if slope < 0:   # no minimum inside: the lower end, never past a point somebody measured
+            return 1.0, "minimum beyond the last probe"
+        return (-1.0, "minimum behind the first probe") if slope > 0 else (0.0, "flat")
     start, one, two = losses
     slope, curvature = (-3.0 * start + 4.0 * one - two) / 2.0, two - 2.0 * one + start
     if slope >= 0:
@@ -269,7 +284,7 @@ def step_length(losses):
 
 
 @torch.no_grad()
-def extension(fresh, previous, alpha):
+def extension(fresh, previous, alpha, back=False):
     """``(beta, kappa)``: how much of the previous step is added to the fresh one, and how far the fresh step
     already reaches along the previous one, ``kappa = <fresh, previous> / <previous, previous>``.
 
@@ -284,6 +299,11 @@ def extension(fresh, previous, alpha):
       unusual data then costs one step of the current length, and the next search can stop it.
     - Together with ``alpha <= 2`` the model lands between the points the satellites measured whenever the fresh
       step is no longer than the previous one along it (kappa <= 1).
+
+    With ``back`` (variant ``back``) a negative ``alpha`` says the loss is smallest behind the model: the extension
+    then takes back that share of the previous step, less what the fresh step already takes back along it,
+    ``beta = max(-1, min(0, alpha - min(kappa, 0)))``; at most one previous step is undone. A positive ``alpha`` is
+    treated as above.
     """
     if not previous:
         return 0.0, 0.0
@@ -295,6 +315,8 @@ def extension(fresh, previous, alpha):
     if not math.isfinite(square) or not math.isfinite(dot) or square <= 0:
         return 0.0, 0.0
     kappa = dot / square
+    if back and alpha < 0:
+        return max(-1.0, min(0.0, alpha - min(kappa, 0.0))), kappa
     return min(1.0, max(0.0, alpha - max(kappa, 0.0))), kappa
 
 
@@ -341,8 +363,8 @@ def advance(groups, reports, delivery, cfg, method, server_lr, probes=None, seen
         held = [probes[sid] for sid in sorted(probes or {}) if sid in delivery.zo_received]   # the probes every replica holds
         examples = sum(probe["examples"] for probe in held)
         pooled = [sum(probe["losses"][point] for probe in held) for point in range(3)] if held else None
-        alpha, case = step_length(pooled)
-        beta, kappa = extension({name: new[name] - state[name] for name in update.tensors}, previous, alpha)
+        alpha, case = step_length(pooled, back=method.back)
+        beta, kappa = extension({name: new[name] - state[name] for name in update.tensors}, previous, alpha, back=method.back)
         if not method.zo_weight:
             beta = 0.0   # the control: the probes are taken and reported, the model does not use them
         elif method.momentum:
@@ -360,6 +382,8 @@ def advance(groups, reports, delivery, cfg, method, server_lr, probes=None, seen
         if group == min(groups.ids):
             found = {"reports": len(held), "examples": examples, "loss": [value / examples for value in pooled] if examples else None,
                      "alpha": alpha, "case": case if previous else "no previous step", "kappa": kappa, "beta": beta}
+            if method.back:
+                found["points"] = list(PROBE_POINTS_BACK)
     return terms, found
 
 

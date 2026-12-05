@@ -46,10 +46,11 @@ def train_participation(b, state, r, sid, cut, zo=True):
 
 
 PROBE_POINTS = (0.0, 1.0, 2.0)   # how many previous global updates further the loss is evaluated: here, one, two
+PROBE_POINTS_BACK = (-1.0, 0.0, 1.0)   # variant back: one behind (the model before the last step), here, one ahead
 
 
 @torch.no_grad()
-def probe_step(b, state, step, batches):
+def probe_step(b, state, step, batches, points=PROBE_POINTS):
     """What a forward-only satellite measures for the step-length search (variant ``line``): the task loss of its
     own training batches at ``state``, at ``state + step`` and at ``state + 2 * step``, where ``step`` is the
     previous global update of its replica. Forward passes only; nothing is trained.
@@ -57,10 +58,11 @@ def probe_step(b, state, step, batches):
     Returns ``{"losses": [sum over the examples at each point], "examples": their number}``; a loss may be
     infinite or not a number when the model breaks that far out, which the aggregation reads as "do not go there".
     On a satellite the pass at ``state`` is the one its head is trained from, so the two others are the extra cost:
-    the forward passes of q = 2 directions. Leaves ``state`` in ``b.params``.
+    the forward passes of q = 2 directions. Leaves ``state`` in ``b.params``. ``points``: the multiples of ``step``
+    (variant ``back``: ``PROBE_POINTS_BACK``, one behind, here and one ahead).
     """
     losses = []
-    for scale in PROBE_POINTS:
+    for scale in points:
         for name, param in b.params.items():
             param.copy_(state[name])
             if scale and name in step:

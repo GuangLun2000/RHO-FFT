@@ -41,7 +41,7 @@ from ..grid import git_head
 from ..io import append_jsonl, tensor_hash, write_json
 from .aggregate import Groups, advance, channel_statistics, first_order_turn, neighbour_round, replica_difference, round_updates
 from .backend import SatBackend
-from .client import probe_step, train_participation
+from .client import PROBE_POINTS, PROBE_POINTS_BACK, probe_step, train_participation
 from .config import CLASSES
 from .energy import Batteries
 from .links import LinkBudget
@@ -209,7 +209,8 @@ def run(cfg):
                 reports[sid] = train_participation(b, groups.state(group), r, sid, decisions[sid].cut,
                                                    zo=decisions[sid].zo and not method.zo_search)
                 if method.zo_search and decisions[sid].zo and groups.step(group) is not None:
-                    probes[sid] = probe_step(b, groups.state(group), groups.step(group), reports[sid].batches)
+                    probes[sid] = probe_step(b, groups.state(group), groups.step(group), reports[sid].batches,
+                                             points=PROBE_POINTS_BACK if method.back else PROBE_POINTS)
                 if method.head_rows:   # the classes of the examples the participant trained on in this round
                     used = torch.as_tensor([i for batch in reports[sid].batches for i in batch], dtype=torch.long)
                     labels = b.data["train"]["labels"]

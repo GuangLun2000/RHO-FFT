@@ -88,6 +88,15 @@ Variant added on 2026-12-05, from the step grids of hpc2 and hpc4 (colab_results
                 the swings, so the probes can see it and size the extension along it, and still stop it when the
                 model would go uphill. Nothing more is sent: every satellite forms the average from the models it
                 receives.
+    back        with a search (``line``): the forward-only satellites probe one previous step behind the model they
+                received, at it and one step ahead (-1, 0, 1 instead of 0, 1, 2), so the search also sees when the
+                last step went too far, and the extension may then take back up to one previous step: the measured
+                coefficient lies in [-1, 1] instead of [0, 1]. Why (hpc3, colab_results_feedback/4_HPC_results/
+                hpc3/分析.md, and hpc18): with scarce backbone satellites on EuroSAT the revised method swings and
+                sometimes collapses (93 % to 19 % within three simulated hours) while every probe says "uphill" and
+                the search can only add nothing; a step that went too far stays. Forward passes at the previous model
+                tell whether the last step raised the loss, and a share of it is undone in the next round. Nothing
+                more is sent and the probes cost the same three forward passes per batch.
     no_z        the forward-only satellites do not take part at all (brief: m7_no_z).
     hmore       the memory of a hybrid satellite, one ladder step more (hmore: idle cut 0, imaging cut 3 of 12 ViT
     hless       blocks) or less (hless: 6 and 9; hless2: 9 and 12): how much the depth a hybrid satellite can
@@ -125,6 +134,7 @@ class Method:
     h_shift: int = 0          # hybrid satellites' memory: their cuts move this many ladder steps (-1: more blocks first-order)
     restart: bool = False     # with a search and a fixed coefficient: none of the previous step when the probes say uphill
     trend: float = 0.0        # with a search: probe and extend along an average of past steps, keeping this share of it each round
+    back: bool = False        # with a search: probe one previous step behind, at and ahead of the model; the extension may undo a step
 
     @property
     def upstream_rule(self):
@@ -168,6 +178,7 @@ VARIANTS = {
     "hless2": {"h_shift": 2},
     "restart": {"restart": True},
     "trend": {"trend": 0.9},
+    "back": {"back": True},
 }
 # Variants that cannot be combined: two searches, two fixed coefficients, and a fixed coefficient on a search whose
 # extension is switched off (``zo_zeroed`` with a search leaves the extension out; which of the two would hold?).
@@ -190,6 +201,9 @@ def resolve(key, variants=()):
     if "trend" in chosen and not (searched and not any(name in chosen for name in ("mom50", "mom90", "zo_zeroed"))):
         raise ValueError("Variant 'trend' moves the direction a search measures and extends along: it needs a search whose extension is used "
                          "(no fixed coefficient, no zo_zeroed)")
+    if "back" in chosen and not (searched and "trend" not in chosen and not any(name in chosen for name in ("mom50", "mom90", "zo_zeroed"))):
+        raise ValueError("Variant 'back' lets a search take back part of the last step: it needs a search whose extension is used "
+                         "(no fixed coefficient, no zo_zeroed) and is not combined with trend")
     if "fo_only" in chosen and any(name in chosen for name in ("zo_zeroed", "line_b")):
         raise ValueError("fo_only switches the zeroth-order part off; zo_zeroed and line_b have nothing left to act on")
     for name in chosen:
