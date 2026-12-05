@@ -113,6 +113,24 @@ def run_cost(run, bench):
     return totals, missing, config
 
 
+def links_energy(run, hours):
+    """Per simulated day from the run's rounds: bytes per channel (laser, RF, ground) and the nominal energy of every
+    class (compute and transmission, Wh, the whole class). The energy follows the simulator's nominal cost model,
+    not the benchmark."""
+    scale = 24.0 / hours
+    out = {"bytes": {"laser": 0.0, "rf": 0.0, "ground": 0.0}, "compute_wh": {k: 0.0 for k in CLASSES}, "transmit_wh": {k: 0.0 for k in CLASSES}}
+    for line in (run / "rounds.jsonl").read_text().splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        for channel in out["bytes"]:
+            out["bytes"][channel] += scale * float((row.get("bytes") or {}).get(channel) or 0)
+        for k in CLASSES:
+            out["compute_wh"][k] += scale * float((row.get("energy_compute_wh") or {}).get(k) or 0)
+            out["transmit_wh"][k] += scale * float((row.get("energy_transmit_wh") or {}).get(k) or 0)
+    return out
+
+
 def accuracy(run):
     row = T.curve(run)[-1]
     return 100 * row.get("averaged_accuracy", row["accuracy"]), "averaged_accuracy" in row
@@ -127,13 +145,14 @@ def table(bench):
         rows = []
         for config, name, family in ROWS:
             label, label_config = label_pattern(pattern, task, config)
-            costs, accs, served, missing, where = [], [], [], set(), set()
+            costs, accs, served, missing, where, flows = [], [], [], set(), set(), []
             for seed in SEEDS:
                 run = find(label.format(c=label_config, s=seed))
                 if run is None:
                     continue
-                totals, lost, _ = run_cost(run, bench[task])
+                totals, lost, run_config = run_cost(run, bench[task])
                 costs.append(totals)
+                flows.append(links_energy(run, float(run_config["hours"])))
                 value, is_served = accuracy(run)
                 accs.append(value)
                 served.append(is_served)
@@ -150,7 +169,10 @@ def table(bench):
             rows.append({"config": config, "name": name, "family": family, "seeds": len(costs), "accuracy": statistics.mean(accs),
                          "served": all(served), "classes": cells, "seconds": sum(cells[k]["seconds"] for k in CLASSES),
                          "flops": sum(cells[k]["flops"] for k in CLASSES), "seconds_shared": sum(cells[k]["seconds_shared"] for k in CLASSES),
-                         "flops_shared": sum(cells[k]["flops_shared"] for k in CLASSES), "missing": sorted(missing), "sessions": sorted(where)})
+                         "flops_shared": sum(cells[k]["flops_shared"] for k in CLASSES), "missing": sorted(missing), "sessions": sorted(where),
+                         "bytes": {channel: statistics.mean(f["bytes"][channel] for f in flows) for channel in ("laser", "rf", "ground")},
+                         "compute_wh": {k: statistics.mean(f["compute_wh"][k] for f in flows) for k in CLASSES},
+                         "transmit_wh": {k: statistics.mean(f["transmit_wh"][k] for f in flows) for k in CLASSES}})
         out[task] = {"title": title, "rows": rows}
     return out
 
@@ -237,6 +259,21 @@ def render(result, bench):
                          + " | " + " / ".join(f"{c[k]['seconds']:.0f}" for k in CLASSES) + f" / {row['seconds']:.0f} | {row['seconds_shared']:.0f} | "
                          + f"{row['flops'] / 1e12:.0f}（{row['flops_shared'] / 1e12:.0f}） | "
                          + " / ".join(gb(c[k]["memory"]) for k in CLASSES) + " |" + (f" 缺 {row['missing']}" if row["missing"] else ""))
+        lines.append("")
+    lines += ["## 每个方法一天的通信和能耗（仿真的名义模型，账本）", "",
+              "能耗是仿真按名义计算时间算的（一阶的反传按两次前向算，实测约一次，所以一阶多的方法偏高）；强星的电池不计，它的能耗照列。"
+              "零阶报告（每次几十字节的标量）的泛洪计入了字节数，量很小。理想中心化不是星座，不列。", ""]
+    for task, block in result.items():
+        lines += [f"### {block['title']}", "",
+                  "| 方法 | 星间激光 GB/天 | 星间射频（同一轨道面） GB/天 | 星地（地面站） GB/天 | 计算能耗 Wh/星/天（强星 / GPU / 推理芯片） | 发送能耗 Wh/星/天（强星 / GPU / 推理芯片） |",
+                  "| --- | --- | --- | --- | --- | --- |"]
+        for row in block["rows"]:
+            if row["config"] == "ideal_avg":
+                continue
+            b = row["bytes"]
+            lines.append(f"| {row['name']} | {b['laser'] / 1e9:.1f} | {b['rf'] / 1e9:.1f} | {b['ground'] / 1e9:.2f} | "
+                         + " / ".join(f"{row['compute_wh'][k] / COUNT[k]:.2f}" for k in CLASSES) + " | "
+                         + " / ".join(f"{row['transmit_wh'][k] / COUNT[k]:.3f}" for k in CLASSES) + " |")
         lines.append("")
     return "\n".join(lines)
 
