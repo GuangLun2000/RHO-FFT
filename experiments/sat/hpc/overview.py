@@ -25,13 +25,13 @@ COLOURS = {"ideal": ("#f47230", "s", "-"), "backbone": ("#00b894", "^", "-"), "b
            "revised_noz": ("#34495e", "1", ":"), "per_node_brief": ("#ec4647", "*", "--"), "per_node": ("#ec4647", "*", "-"),
            "static": ("#9a8700", "h", "-"), "static_nosearch": ("#9a8700", "h", ":"), "revised_ztop": ("#8e44ad", "8", "-."),
            "ground": ("#666666", "H", "-"), "ground_fill": ("#999999", "H", "--"), "neighbour": ("#8c564b", "d", "-"),
-           "revised_restart90": ("#c0392b", "P", "-")}
+           "revised_restart90": ("#c0392b", "P", "-"), "revised_trend": ("#16a085", "D", "-")}
 SHORT = {"ideal": "Ideal centralised", "backbone": "Backbone only", "backbone_mom90": "Backbone only + momentum 0.9", "zo_flood": "ZO flooding",
          "full": "Full method (brief rule)", "revised": "Revised (step search)", "revised_nosearch": "Revised, no search",
          "revised_fixed90": "Revised, momentum 0.9", "fo_only": "No zeroth order", "revised_noz": "Revised, no forward-only sats",
          "per_node_brief": "Hybrid by node (HDO)", "per_node": "Hybrid by node, revised rules", "static": "Static cuts",
          "static_nosearch": "Static cuts, no search", "revised_ztop": "Forward-only sats train top blocks*", "ground": "Ground server (HO-FL)",
-         "revised_restart90": "Revised, momentum 0.9 + restart",
+         "revised_restart90": "Revised, momentum 0.9 + restart", "revised_trend": "Revised, search along the average step",
          "ground_fill": "Ground server, filled up", "neighbour": "Neighbour averaging (DFedSat)"}
 
 
@@ -45,7 +45,7 @@ def sessions(results):
     """``{name: (session, data)}`` for every session folder under ``results`` that can be built."""
     found = {}
     roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10",
-                                               "hpc11", "hpc12", "hpc13", "hpc14")}
+                                               "hpc11", "hpc12", "hpc13", "hpc14", "hpc15", "hpc16")}
     builders = {"hpc1": lambda: S.hpc1(), "hpc2": lambda: S.hpc2(), "hpc4": lambda: S.hpc4(),
                 "hpc3": lambda: S.hpc3(R.steps_from(roots["hpc2"], S.hpc2())),
                 "hpc5": lambda: S.hpc5({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
@@ -56,7 +56,8 @@ def sessions(results):
                 "hpc10": lambda: S.hpc10({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
                 "hpc11": lambda: S.hpc11(R.steps_from(roots["hpc4"], S.hpc4())),
                 "hpc12": lambda: S.hpc12(R.steps_from(roots["hpc11"], S.hpc11(R.steps_from(roots["hpc4"], S.hpc4())))),
-                "hpc13": lambda: S.hpc13(), "hpc14": lambda: S.hpc14(R.steps_from(roots["hpc13"], S.hpc13()))}
+                "hpc13": lambda: S.hpc13(), "hpc14": lambda: S.hpc14(R.steps_from(roots["hpc13"], S.hpc13())),
+                "hpc15": lambda: S.hpc15(), "hpc16": lambda: S.hpc16(R.steps_from(roots["hpc15"], S.hpc15()))}
     for name, root in roots.items():
         if not (root / "runs").exists():
             continue
@@ -83,7 +84,7 @@ def step_points(found, hours=12.0):
     data): seed 42 of a configuration comes from hpc2 or hpc4, seeds 43 and 44 from hpc2 or hpc7. A run that diverged
     is left out and counted under ``"diverged"``."""
     points, diverged = {}, {}
-    for name in ("hpc2", "hpc4", "hpc7"):
+    for name in ("hpc2", "hpc4", "hpc7", "hpc15"):
         if name not in found:
             continue
         session, data = found[name]
@@ -105,7 +106,8 @@ def step_figure(plt, found, out):
     if "hpc2" not in found:
         return None
     points, diverged = step_points(found)
-    configs = ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_fixed90", "revised_restart90", "full", "per_node")
+    configs = ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_fixed90", "revised_restart90", "revised_trend", "full",
+               "per_node")
     tasks = [task for task in ("t2", "t3", "t1") if any(key[0] == task for key in points)]
     figure, axes = plt.subplots(1, len(tasks), figsize=(4.8 * len(tasks), 3.8))
     axes = axes if len(tasks) > 1 else [axes]
@@ -123,7 +125,7 @@ def step_figure(plt, found, out):
             seeds = max(len(values) for _, values in rows)
             seeds_seen.add(seeds)
             axis.plot(steps, means, color=colour, marker=marker, linestyle=style, label=f"{SHORT[config]} ({seeds})", markersize=4,
-                      linewidth=2.0 if config == "revised_restart90" else 1.2)
+                      linewidth=2.0 if config in ("revised_restart90", "revised_trend") else 1.2)
             if any(spread):
                 axis.fill_between(steps, [m - d for m, d in zip(means, spread)], [m + d for m, d in zip(means, spread)], color=colour, alpha=0.10)
             table[f"{task}:{config}"] = {f"{step:g}": {"mean": mean, "sd": sd, "seeds": sorted(values)} for (step, values), mean, sd in zip(rows, means, spread)}
@@ -145,7 +147,7 @@ def tuned_figure(plt, found, out):
     """Best of the step grid per configuration (12 simulated hours, validation, seed 42), every task side by side:
     hpc2 (EuroSAT, HumAID) and hpc4 (ground server, neighbour averaging, RESISC45)."""
     best = {}
-    for name in ("hpc2", "hpc4", "hpc7", "hpc11"):
+    for name in ("hpc2", "hpc4", "hpc7", "hpc11", "hpc15"):
         if name not in found:
             continue
         for item in found[name][1]["tunings"]:
@@ -195,8 +197,8 @@ def bars(plt, rows, title, path, label_of=lambda row: SHORT.get(row["config"], r
     return {label_of(row): (row["final"]["mean"], row["final"]["sd"], row["done"]) for row in rows}
 
 
-MAIN_SOURCES = ("hpc3", "hpc5", "hpc8", "hpc10", "hpc12")      # one simulated day, test split: the seeds of a configuration may come from several
-OURS = ("revised", "revised_restart90")
+MAIN_SOURCES = ("hpc3", "hpc5", "hpc8", "hpc10", "hpc12", "hpc16")      # one simulated day, test split: the seeds of a configuration may come from several
+OURS = ("revised", "revised_restart90", "revised_trend")
 
 
 def merged_main(found):

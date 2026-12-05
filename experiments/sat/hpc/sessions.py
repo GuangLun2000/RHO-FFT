@@ -48,6 +48,7 @@ CONFIGS = {
     "ground_fill": ("m1", "fill", "地面服务器版 HO-FL，补足人数"),
     # 2026-12-05 (hpc7): a fixed momentum that the forward-only satellites' probes switch off for a round when they say uphill.
     "revised_restart90": ("m7", "fo_mean,line,mom90,restart", "修订后的方法，每轮加 0.9 个上一轮的更新、推理芯片卫星测到上坡时这一轮不加（重启）"),
+    "revised_trend": ("m7", "fo_mean,line,trend", "修订后的方法，推理芯片卫星沿过去各轮更新的平均方向测步长"),
 }
 GROUND_THREE = ["cambridge", "punta_arenas", "hartebeesthoek"]   # the three stations of config.GROUND_STATIONS
 
@@ -757,5 +758,49 @@ def hpc14(steps):
     return Session("hpc14", "RESISC45：强星变少、重新选步长之后", tuple(runs), (), (), notes, (), tuple(contrasts))
 
 
+# --- hpc15 and hpc16: the search along the average of the past steps (variant trend, 2026-12-05) ----------------------------
+def hpc15():
+    """The server step of the revised method whose forward-only satellites probe along the average of the past steps
+    (``trend``): steps 1 to 100, 12 simulated hours, validation, seeds 42 to 44 on all three tasks, and seed 42 with
+    the head rule on the two vision tasks, as hpc7 did for the restart (the configurations it is compared with have
+    all five steps on these seeds in hpc2, hpc4 and hpc7)."""
+    runs, tunings = [], []
+
+    def grid(task, seed=42, head_rows=False):
+        labels = []
+        for step in STEPS_WIDE:
+            runs.append(Run(run_label(task, "revised_trend", head_rows=head_rows, server_lr=step, seed=None if seed == 42 else seed, prefix="tune-"),
+                            task, "revised_trend", seed=seed, hours=TUNE_HOURS, server_lr=step, head_rows=head_rows))
+            labels.append((step, runs[-1].label))
+        return tuple(labels)
+
+    for task in ("t3", "t2", "t1"):
+        tunings.append(Tuning(task, "revised_trend", grid(task)))
+        for seed in ROBUST_SEEDS:
+            grid(task, seed=seed)
+    for task in ("t3", "t2"):
+        tunings.append(Tuning(task, "revised_trend+hr", grid(task, head_rows=True)))
+    notes = ("全部是 12 个仿真小时、验证集；服务器步长 1、3、10、30、100；种子 42 到 44（分类头按类别平均的版本只有种子 42）。",
+             "沿平均方向测步长：推理芯片卫星不再沿上一轮的更新测损失，而沿过去各轮更新的平均（每轮保留 0.9 的旧平均、加 0.1 的新更新）；"
+             "测出的步长也加在这个平均方向上。平均把来回摆动的部分抵消掉，只留下各轮一致的方向。")
+    return Session("hpc15", "沿过去各轮更新的平均方向测步长：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc16(steps):
+    """The revised method with the search along the average of the past steps, five seeds, test split, one simulated
+    day, at the steps hpc15 selected: RESISC45 with and without the head rule, EuroSAT, HumAID; compared in the
+    overview with the main table's runs of the same seeds."""
+    keys = [("t3", "revised_trend"), ("t3", "revised_trend+hr"), ("t2", "revised_trend"), ("t1", "revised_trend")]
+    missing = [key for key in keys if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc15 and read its report first")
+    runs = [Run(run_label(task, "revised_trend", head_rows=rows, seed=seed), task, "revised_trend", seed=seed, eval_split="test", head_rows=rows,
+                server_lr=steps[task, "revised_trend" + ("+hr" if rows else "")])
+            for task, rows in (("t3", False), ("t3", True), ("t2", False), ("t1", False)) for seed in SEEDS]
+    notes = ("沿过去各轮更新的平均方向测步长，测试集，24 个仿真小时，种子 42 到 46，用 hpc15 选出的步长；"
+             "和主表（hpc3、hpc5、hpc8）同样的种子比较。",)
+    return Session("hpc16", "沿平均方向测步长：五个种子", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
-            "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14}
+            "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16}
