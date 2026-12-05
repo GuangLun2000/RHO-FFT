@@ -1,12 +1,12 @@
-"""The sessions of 2026-12-05 evening (hpc67 to hpc75): every comparison they were run for, as paired contrasts over
+"""The sessions of 2026-12-05 evening (hpc67 to hpc77): every comparison they were run for, as paired contrasts over
 seeds (acc.contrast), with the helpers of afternoon.py. Reads every session folder under HPC_RESULTS.
-Usage: HPC_RESULTS=<merged folder> python evening.py [section ...]   (sections: I J K L M N O; default all)"""
+Usage: HPC_RESULTS=<merged folder> python evening.py [section ...]   (sections: I J K L M N O P; default all)"""
 import sys
 
 import afternoon as A
 
 S42 = A.S42
-WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("IJKLMNO")
+WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("IJKLMNOP")
 VISION_ROWS = {"t3": "-hr", "t6": "-hr"}
 NAMES = {"t1": "HumAID（Qwen2.5-1.5B）", "t2": "EuroSAT", "t3": "RESISC45（分类头平均）", "t4": "HumAID（SmolLM3-3B）",
          "t5": "HumAID（Qwen2.5-3B）", "t6": "RESISC45（ViT-L/16，分类头平均）", "t7": "HumAID（Qwen2.5-0.5B）"}
@@ -115,7 +115,8 @@ WITH_GROUND = IN_ORBIT + (("地面服务器版 HO-FL 加步长搜索（1 个地�
 
 
 def section_l():
-    knob_section("L hpc72：星上算力（GPU 卫星和推理芯片卫星快或慢几倍）", "chip", (0.5, None, 3.0, 10.0), IN_ORBIT, MAIN, "原来的算力")
+    knob_section("L hpc72、hpc76：星上算力（GPU 卫星和推理芯片卫星快或慢几倍）", "chip", (0.05, 0.1, 0.2, 0.5, None, 3.0, 10.0), IN_ORBIT, MAIN,
+                 "原来的算力", word="{:g} 倍")
 
 
 def section_m():
@@ -131,7 +132,25 @@ def section_o():
                  "4 颗（主实验）", word="{:g} 颗")
 
 
+def section_p():
+    print("\n## P hpc77：三个较弱的假设同时成立（算力减半、面内无线电 12 dBi、太阳能减半）")
+    part = "-chip0.5-rf12-solar0.5"
+    for task, rows in MAIN:
+        print(f"\n#### {NAMES[task]}（一天结束，平均模型，种子 42 到 46）\n")
+        print("| 配置 | 原来 | 三个一起 | 只算力减半 | 只有 12 dBi | 只有太阳能减半 |")
+        print("| --- | --- | --- | --- | --- | --- |")
+        for name, config in WITH_GROUND:
+            cells = [A.fmt(A.values(f"{task}-{config}{rows}{extra}-s{{s}}", S42, True)) for extra in ("", part, "-chip0.5", "-rf12", "-solar0.5")]
+            print(f"| {name} | " + " | ".join(cells) + " |")
+        ours = A.values(f"{task}-all_avg{rows}{part}-s{{s}}", S42, True)
+        for name, config in WITH_GROUND[1:]:
+            line(f"三个一起：我们的方法减{name}", ours, A.values(f"{task}-{config}{rows}{part}-s{{s}}", S42, True))
+        line("三个一起：我们的方法减只让强星训练（不受影响，主实验的运行）", ours, A.values(f"{task}-backbone_avg{rows}-s{{s}}", S42, True))
+        for name, config in WITH_GROUND:
+            line(f"{name}：三个一起减原来", A.values(f"{task}-{config}{rows}{part}-s{{s}}", S42, True), A.values(f"{task}-{config}{rows}-s{{s}}", S42, True))
+
+
 if __name__ == "__main__":
-    for key, function in (("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o)):
+    for key, function in (("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o), ("P", section_p)):
         if key in WHICH:
             function()
