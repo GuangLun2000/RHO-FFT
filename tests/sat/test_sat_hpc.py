@@ -72,6 +72,17 @@ def fake_steps65():
     return {key: (value if key == ("t1", "revised_all+e10") else 30.0) for key, value in top.items()}, top
 
 
+def fake_steps_from(built, edge):
+    """A test session's inputs from its grid session: every selection at 30, ``edge`` at the top of its grid."""
+    top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in built.tunings}
+    return {key: (value if key == edge else 30.0) for key, value in top.items()}, top
+
+
+def fake_chip_steps():
+    """hpc72's input: the main comparison's steps of the three configurations whose weaker satellites train."""
+    return {(task, S.model_key(tuned, task == "t3")): 30.0 for task in S.CHIP_TASKS for tuned, _ in S.CHIP_CONFIGS}
+
+
 def fake_steps63():
     """hpc63's inputs: hpc62's selections, RESISC45 at the top of its grid."""
     built = S.hpc62()
@@ -144,11 +155,14 @@ def fake_steps55():
                                      S.hpc49(), S.hpc50(*fake_steps50()), S.hpc51(*fake_steps51()),
                                      S.hpc52(), S.hpc53(*fake_steps53()), S.hpc54(), S.hpc55(*fake_steps55()),
                                      S.hpc56(fake_steps51()[0]), S.hpc57(), S.hpc58(*fake_steps58()),
-                                     S.SESSIONS["hpc59"](*fake_steps53()), S.SESSIONS["hpc60"](*fake_steps55()), S.hpc61(), S.hpc62(), S.hpc63(*fake_steps63()), S.hpc64(), S.hpc65(*fake_steps65()), S.hpc66(), S.hpc67({("t4", "all_avg"): 55.0, ("t4", "all_nosearch_avg"): 100.0})],
+                                     S.SESSIONS["hpc59"](*fake_steps53()), S.SESSIONS["hpc60"](*fake_steps55()), S.hpc61(), S.hpc62(), S.hpc63(*fake_steps63()), S.hpc64(), S.hpc65(*fake_steps65()), S.hpc66(), S.hpc67({("t4", "all_avg"): 55.0, ("t4", "all_nosearch_avg"): 100.0}),
+                                     S.hpc68(), S.hpc69(*fake_steps_from(S.hpc68(), ("t6", "ideal+hr"))), S.hpc70(),
+                                     S.hpc71(*fake_steps_from(S.hpc70(), ("t2", S.small_key("ground", False)))), S.hpc72(fake_chip_steps())],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
                               "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48", "hpc49", "hpc50", "hpc51",
-                              "hpc52", "hpc53", "hpc54", "hpc55", "hpc56", "hpc57", "hpc58", "hpc59", "hpc60", "hpc61", "hpc62", "hpc63", "hpc64", "hpc65", "hpc66", "hpc67"])
+                              "hpc52", "hpc53", "hpc54", "hpc55", "hpc56", "hpc57", "hpc58", "hpc59", "hpc60", "hpc61", "hpc62", "hpc63", "hpc64", "hpc65", "hpc66", "hpc67",
+                              "hpc68", "hpc69", "hpc70", "hpc71", "hpc72"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -160,6 +174,7 @@ def test_sessions_are_well_formed(session):
         assert cfg.pi_ramp == (run.pi_ramp or 0.0) and cfg.served_periods == (run.served_periods or 1.0) and cfg.served_warm == run.served_warm
         assert run.expected_minutes() > 0 and run.describe().startswith(S.TASK_NAMES[run.task])
         assert cfg.scenario == (run.scenario or "s1") and cfg.E == (run.local_steps or 5)
+        assert cfg.slowdown == {kind: slow / (run.chip_speed if run.chip_speed and kind != "B" else 1.0) for kind, slow in S.DEFAULT_SLOWDOWN.items()}
     for tuning in session.tunings:
         steps = [step for step, _ in tuning.labels]   # a whole grid, or its continuation above the largest step (hpc47)
         assert (steps in (list(S.STEPS), list(S.STEPS_WIDE), list(S.STEPS_LONG), list(S.STEPS_ZO_LONG))
@@ -174,7 +189,7 @@ def test_sessions_are_well_formed(session):
     for item in session.contrasts:
         assert item.pairs and all(a in labels and b in labels for _, a, b in item.pairs)
         assert all(session.run(a).seed == seed == session.run(b).seed for seed, a, b in item.pairs)
-    assert S.DEFAULT_PI == SatConfig().pi
+    assert S.DEFAULT_PI == SatConfig().pi and S.DEFAULT_SLOWDOWN == SatConfig().slowdown
 
 
 def test_the_larger_constellation_is_a_switch_of_its_own():
@@ -566,3 +581,60 @@ def test_shards_split_the_runs_by_expected_work():
     assert L.parse_shard("2/3") == (2, 3) and L.parse_shard(None) is None
     with pytest.raises(SystemExit):
         L.parse_shard("3/3")
+
+
+def test_the_larger_models_are_tasks_of_their_own():
+    """t5 is T1 on Qwen2.5-3B (T4's depth and cuts), t6 is T3 on ViT-L/16 (cuts at the same quarters of the depth); the
+    loader of the extra text models is upstream's ``load_model`` with another table."""
+    from ho_fl.sat.config import NOMINAL_PARAMETERS, SOURCES, TASKS, TINY_TASKS, VISION_MODELS
+    from ho_fl.sat.models import EXTRA_TEXT_MODELS
+    t1, t3, t4, t5, t6 = (TASKS[key] for key in ("t1", "t3", "t4", "t5", "t6"))
+    assert (t5.kind, t5.dataset, t5.lr, t5.max_length, t5.ladder, t5.t_fwd) == (t1.kind, t1.dataset, t1.lr, t1.max_length, t4.ladder, t4.t_fwd)
+    assert EXTRA_TEXT_MODELS[t5.model][2:4] == (36, [9, 18, 27]) and t5.model not in ("qwen", "smollm3")
+    assert (t6.kind, t6.dataset, t6.lr) == (t3.kind, t3.dataset, t3.lr) and t6.ladder == (6, 12, 18, 24) and t6.model in VISION_MODELS
+    assert SOURCES[t6.model][0].startswith("google/vit-large") and {"t5", "t6"} <= set(TINY_TASKS) and {"t5", "t6"} <= set(NOMINAL_PARAMETERS)
+    grids = S.hpc68()
+    assert len(grids.runs) == 2 * 4 * len(S.STEPS_LONG) and all(run.head_rows == (run.task == "t6") for run in grids.runs)
+    tests = S.hpc69(*fake_steps_from(grids, ("t6", "ideal+hr")))
+    assert len(tests.runs) == 2 * 4 * 5 + 1 and [run.label for run in tests.runs if run.label.startswith("tune-")] == ["tune-t6-ideal-hr-lr1000"]
+
+
+def test_the_extra_text_loader_matches_upstream(tmp_path, monkeypatch):
+    """``load_extra_model`` on upstream's tiny OPT gives the same parameters, wrapper type and verbalizer tokens as
+    upstream's ``load_model``."""
+    import dataclasses
+
+    import torch
+
+    from ho_fl.config import SPECS
+    from ho_fl.model import load_model
+    from ho_fl.sat import models
+    from ho_fl.sat.datasets import verbalizers
+    from ho_fl.sat.testing import build_tiny_assets
+    from ho_fl.split import OPTPartition
+    fields = build_tiny_assets(tmp_path)["t1"]
+    cfg = SatConfig(**fields).resolve().train_config(verbalizers=verbalizers(6))
+    monkeypatch.setitem(models.EXTRA_TEXT_MODELS, "opt_copy", (*SPECS["opt"], OPTPartition))
+    upstream = load_model(cfg)
+    extra = models.load_extra_model(dataclasses.replace(cfg, model="opt_copy"))
+    assert list(upstream[2]) == list(extra[2]) and all(torch.equal(upstream[2][name], extra[2][name]) for name in upstream[2])
+    assert type(upstream[1]) is type(extra[1]) and torch.equal(upstream[4], extra[4])
+
+
+def test_the_chip_speed_and_the_small_constellation_are_switches_of_their_own():
+    """Without chip_speed a run keeps config.CLASS_SPECS; with it the GPU and inference-chip satellites are faster or
+    slower and the strong satellites are not. s4 halves s1's planes with its own partition files and resources."""
+    base, fast = S.Run("x", "t2", "all_avg"), S.Run("x", "t2", "all_avg", chip_speed=10.0)
+    assert "slowdown" not in base.fields() and SatConfig(**fast.fields()).resolve().slowdown == {"B": 1.0, "H": 3.0, "Z": 15.0}
+    assert base.group() != fast.group() and fast.group()[1] == "all_avg+chip10"
+    assert R.config_name("all_avg+chip10").endswith("GPU 卫星和推理芯片卫星的算力 ×10")
+    assert S.run_label("t3", "all_avg", head_rows=True, seed=42, chip=0.5) == "t3-all_avg-hr-chip0.5-s42"
+    chips = S.hpc72(fake_chip_steps())
+    assert len(chips.runs) == 3 * 3 * len(S.CHIP_SPEEDS) * 5 and {run.chip_speed for run in chips.runs} == set(S.CHIP_SPEEDS)
+    cfg = SatConfig(task="t2", scenario="s4").resolve()
+    assert cfg.satellites == 60 and cfg.manifest_path.name == "t2-base-s4-s42.json" and cfg.trace_dir.name == "s4"
+    small = S.Run("x", "t2", "all_avg", scenario="s4")
+    assert set(small.resources()) - {"task:t2"} == {"trace:s4", "partition:t2:base:42:s4"} and small.expected_minutes() == 0.5 * base.expected_minutes()
+    grids = S.hpc70()
+    assert all(run.scenario == "s4" and "-n60-" in run.label for run in grids.runs) and len(grids.runs) == 3 * 5 * len(S.STEPS_LONG)
+    assert R.config_name("all_avg+s4").endswith("星座 s4（" + S.SCENARIO_WORDS["s4"] + "）")

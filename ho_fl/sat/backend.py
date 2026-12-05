@@ -14,6 +14,7 @@ from ..batches import ClientStream, collate
 from ..io import tensor_hash
 from ..model import load_model, partition_parameters
 from .datasets import SPLITS, T1_EVAL_SUBSET, fixed_subset, load_humaid_tokens, load_manifest, load_task_data, verbalizers
+from .models import EXTRA_TEXT_MODELS, load_extra_model
 from .vision import image_batch, load_vit
 
 
@@ -39,7 +40,7 @@ class SatBackend:
         manifest, manifest_id, manifest_bytes = load_manifest(sat, raw)
         if task.kind == "text":
             cfg = sat.train_config(verbalizers=verbalizers(classes))
-            model, wrapper, params, tokenizer, tokens = load_model(cfg)
+            model, wrapper, params, tokenizer, tokens = (load_extra_model if cfg.model in EXTRA_TEXT_MODELS else load_model)(cfg)
             assert len(set(tokens.tolist())) == classes, "verbalizers must be distinct single tokens"
             cached = load_humaid_tokens(sat.cache_dir, raw, tokenizer, task.model, task.max_length, sat.tiny)
             data = {split: cached[split] for split in SPLITS}

@@ -19,7 +19,7 @@ from transformers import AutoModelForImageClassification
 
 from ..model import register_head
 from ..split import Partition
-from .config import SOURCES
+from .config import SOURCES, VISION_MODELS
 
 PIXEL_MEAN, PIXEL_STD = 0.5, 0.5   # normalisation of the ImageNet-21k ViT checkpoints
 
@@ -63,7 +63,7 @@ def load_vit(cfg, classes, depth, dtype=torch.bfloat16):
     torch.manual_seed(cfg.seed)
     torch.cuda.manual_seed_all(cfg.seed)
     torch.use_deterministic_algorithms(False)
-    identifier, revision = SOURCES["vit"]
+    identifier, revision = SOURCES[cfg.model if cfg.model in VISION_MODELS else "vit"]
     source = cfg.model_path or identifier
     kwargs = dict(local_files_only=cfg.local_files_only, cache_dir=cfg.cache_dir)
     if not cfg.model_path:

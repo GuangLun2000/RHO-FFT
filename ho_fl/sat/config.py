@@ -19,8 +19,10 @@ SCENARIOS = {
     "s2": {"planes": 72, "per_plane": 22, "phasing": 1, "inclination_deg": 53.0, "altitude_km": 550.0},
     # Twice s1's planes with s1's planes, classes and orbit (added on 2026-12-05): the scale study of training.
     "s3": {"planes": 24, "per_plane": 10, "phasing": 1, "inclination_deg": 53.0, "altitude_km": 550.0},
+    # Half s1's planes with s1's planes, classes and orbit (added on 2026-12-05, evening): the third point of the scale study.
+    "s4": {"planes": 6, "per_plane": 10, "phasing": 1, "inclination_deg": 53.0, "altitude_km": 550.0},
 }
-TRAINED_SCENARIOS = ("s1", "s3")   # s2 serves the topology computation only
+TRAINED_SCENARIOS = ("s1", "s3", "s4")   # s2 serves the topology computation only
 
 # Ground stations as (latitude, longitude) in degrees. The first one is the default single station.
 GROUND_STATIONS = {
@@ -36,7 +38,10 @@ SOURCES = {
     "eurosat": ("timm/eurosat-rgb", "b4e28552cd5f3932b6abc37eb20d3e84901ad728"),
     "vit": ("google/vit-base-patch16-224-in21k", "b4569560a39a0f1af58e3ddaf17facf20ab919b0"),
     "resisc45": ("timm/resisc45", "fe12fc5f1b7606543b0355eda392f1ddc54625c6"),
+    # ViT-L/16 pre-trained on ImageNet-21k (added on 2026-12-05, evening): the vision task on a model about 3.5 times the size
+    "vitl": ("google/vit-large-patch16-224-in21k", "6074eaf2211423e928c93b93ef773d5da618aa7e"),
 }
+VISION_MODELS = ("vit", "vitl")   # model keys whose checkpoint is SOURCES[key]
 
 
 @dataclass(frozen=True)
@@ -68,10 +73,15 @@ TASKS = {
     # HumAID on SmolLM3-3B (added on 2026-12-05): T1 on a model twice the size; data, prompts, partition, batches and
     # client step as T1, the cuts of upstream HO-FL for this model (ho_fl.config.SPECS)
     "t4": Task("t4", "text", "smollm3", "humaid", 36, (9, 18, 27, 36), 1e-5, 0.08, max_length=192),
+    # Added on 2026-12-05, evening, as explorations of model size. T5: HumAID on Qwen2.5-3B (ho_fl.sat.models), T1's
+    # family at T4's depth, with T4's cuts and nominal forward time. T6: RESISC45 on ViT-L/16 (24 blocks), T3's data
+    # and client step, the cuts at the same quarters of the depth, a nominal forward time 3.5 times ViT-B's (its FLOPs).
+    "t5": Task("t5", "text", "qwen3b", "humaid", 36, (9, 18, 27, 36), 1e-5, 0.08, max_length=192),
+    "t6": Task("t6", "vision", "vitl", "resisc45", 24, (6, 12, 18, 24), 1e-4, 0.035),
 }
 # Trainable parameters of the real models: (LoRA parameters per block, parameters of the head). A run takes its
 # sizes from the loaded model; these are for tables that are computed without loading one.
-NOMINAL_PARAMETERS = {"t1": (38912, 0), "t2": (24576, 7690), "t3": (24576, 34605), "t4": (53248, 0)}
+NOMINAL_PARAMETERS = {"t1": (38912, 0), "t2": (24576, 7690), "t3": (24576, 34605), "t4": (53248, 0), "t5": (51200, 0), "t6": (32768, 46125)}
 
 # The same tasks on the synthetic assets of ``ho_fl.sat.testing``: 12-block models, so the cut table is T2's.
 TINY_TASKS = {
@@ -79,6 +89,8 @@ TINY_TASKS = {
     "t2": Task("t2", "vision", "vit", "eurosat", 12, (3, 6, 9, 12), 1e-4, 0.01),
     "t3": Task("t3", "vision", "vit", "resisc45", 12, (3, 6, 9, 12), 1e-4, 0.01),   # uses the tiny EuroSAT images
     "t4": Task("t4", "text", "opt", "humaid", 12, (3, 6, 9, 12), 1e-5, 0.08, max_length=32),
+    "t5": Task("t5", "text", "opt", "humaid", 12, (3, 6, 9, 12), 1e-5, 0.08, max_length=32),
+    "t6": Task("t6", "vision", "vit", "resisc45", 12, (3, 6, 9, 12), 1e-4, 0.035),
 }
 
 

@@ -10,8 +10,10 @@ and what else differs (server step, seed, invitation probability of the backbone
 """
 from dataclasses import dataclass, field
 
-TASK_NAMES = {"t1": "HumAID", "t2": "EuroSAT", "t3": "RESISC45", "t4": "HumAID（SmolLM3-3B）"}
+TASK_NAMES = {"t1": "HumAID", "t2": "EuroSAT", "t3": "RESISC45", "t4": "HumAID（SmolLM3-3B）", "t5": "HumAID（Qwen2.5-3B）",
+              "t6": "RESISC45（ViT-L/16）"}
 DEFAULT_PI = {"B": 0.5, "H": 0.125, "Z": 0.1}   # SatConfig's invitation probabilities (brief v2, section 1.2)
+DEFAULT_SLOWDOWN = {"B": 1.0, "H": 30.0, "Z": 150.0}   # compute time relative to a backbone satellite (config.CLASS_SPECS)
 
 # key -> (method, variants, what it is in plain words)
 CONFIGS = {
@@ -102,13 +104,15 @@ STUDY_1204 = (("t2-m2", "t2-backbone"), ("t2-m7-line", "t2-revised"), ("t2-m7-li
               ("t2z-m2", "t2z-backbone"), ("t2z-m7-line", "t2z-revised"), ("t2z-m7-line-zo_zeroed", "t2z-revised_nosearch"),
               ("t2z-m0", "t2z-ideal"), ("t2-m4-zo_zeroed", "t2-zo_flood_nozo"))
 
-SCENARIO_WORDS = {"s3": "24 个轨道面 × 每面 10 颗 = 240 颗，其他和 s1 相同"}
-SCENARIO_SIZE = {"s3": 2.0}   # how many times s1's participants a round has
+SCENARIO_WORDS = {"s3": "24 个轨道面 × 每面 10 颗 = 240 颗，其他和 s1 相同", "s4": "6 个轨道面 × 每面 10 颗 = 60 颗，其他和 s1 相同"}
+SCENARIO_SIZE = {"s3": 2.0, "s4": 0.5}   # how many times s1's participants a round has
 
 # Wall minutes of a run of 24 simulated hours on one GPU by itself (Zenith MI355X, 2026-12-04, without the start-up;
 # HumAID from the A100 estimate of docs/reports/P-S4.md). Only the order of the queue and the projection depend on it.
 MINUTES_PER_DAY = {"t1": 16.0, "t2": 4.5, "t3": 5.0}   # measured in hpc1 (2026-12-05), three runs sharing one MI355X
 MINUTES_PER_DAY["t4"] = 2 * MINUTES_PER_DAY["t1"]       # a model twice the size (not measured yet)
+MINUTES_PER_DAY["t5"] = MINUTES_PER_DAY["t4"]           # Qwen2.5-3B: SmolLM3-3B's depth and size (not measured)
+MINUTES_PER_DAY["t6"] = 3.5 * MINUTES_PER_DAY["t3"]     # ViT-L/16: about 3.5 times ViT-B's FLOPs (not measured)
 SLOWER = {"zo_flood": 2.8, "per_node_brief": 2.8, "zo_flood_nozo": 2.0}   # most participants run forward passes along random directions
 EVALUATES_TWELVE = {"neighbour": {"t1": 3.0, "t2": 2.0, "t3": 2.0}}     # twelve replicas to evaluate instead of one
 
@@ -137,6 +141,7 @@ class Run:
     scenario: str = None          # constellation (config.SCENARIOS); None keeps s1, 120 satellites
     local_steps: int = None       # local steps per participation (SatConfig.E); None keeps 5
     warmup_h: float = None        # the server step reached linearly over this many simulated hours; None keeps it constant
+    chip_speed: float = None      # the GPU and inference-chip satellites compute this many times faster; None keeps config.CLASS_SPECS
 
     @property
     def method(self):
@@ -169,6 +174,8 @@ class Run:
             values["served_warm"] = True
         if self.warmup_h is not None:
             values["server_warmup_h"] = self.warmup_h
+        if self.chip_speed is not None:
+            values["slowdown"] = {kind: slow / (1.0 if kind == "B" else self.chip_speed) for kind, slow in DEFAULT_SLOWDOWN.items()}
         if self.q is not None:
             values["q"] = self.q
         if self.scenario is not None:
@@ -207,6 +214,8 @@ class Run:
             extra.insert(0, f"每次参与 {self.local_steps} 个本地步（原来 5 个）")
         if self.warmup_h is not None:
             extra.insert(0, f"服务器步长在头 {self.warmup_h:g} 个仿真小时里线性升到设定值")
+        if self.chip_speed is not None:
+            extra.insert(0, f"GPU 卫星和推理芯片卫星的算力是原来的 {self.chip_speed:g} 倍（强星不变）")
         return f"{data} · {config_text(self.config, self.gs3)} · " + "，".join(extra)
 
     def resources(self):
@@ -225,6 +234,8 @@ class Run:
         slower *= SCENARIO_SIZE.get(self.scenario, 1.0)   # participants per round grow with the constellation
         if self.local_steps is not None:   # training grows with the local steps (evaluation does not: an upper bound)
             slower *= max(1.0, self.local_steps / 5)
+        if self.chip_speed is not None and self.chip_speed > 1:   # faster chips: more of the weaker satellites take part
+            slower *= 1.5
         return MINUTES_PER_DAY[self.task] * self.hours / 24.0 * slower * EVALUATES_TWELVE.get(self.config, {}).get(self.task, 1.0)
 
     def group(self):
@@ -237,7 +248,8 @@ class Run:
                   + ("+warm" if self.served_warm else "") + (f"+q{self.q}" if self.q is not None else "")
                   + (f"+{self.scenario}" if self.scenario is not None else "")
                   + (f"+e{self.local_steps}" if self.local_steps is not None else "")
-                  + (f"+wu{self.warmup_h:g}" if self.warmup_h is not None else ""))
+                  + (f"+wu{self.warmup_h:g}" if self.warmup_h is not None else "")
+                  + (f"+chip{self.chip_speed:g}" if self.chip_speed is not None else ""))
         return (self.task, config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
@@ -292,7 +304,7 @@ def tag(task, zonly=False):
 
 
 def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, seed=None, pi_b=None, prefix="", gs3=False, q=None, size=None,
-              local_steps=None, warmup_h=None):
+              local_steps=None, warmup_h=None, chip=None):
     parts = [prefix + tag(task, zonly), config + ("-3gs" if gs3 else "")]
     if head_rows:
         parts.append("hr")
@@ -304,6 +316,8 @@ def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, see
         parts.append(f"e{local_steps}")
     if warmup_h is not None:   # the server step reached over this many simulated hours
         parts.append(f"wu{warmup_h:g}")
+    if chip is not None:   # GPU and inference-chip satellites this many times faster
+        parts.append(f"chip{chip:g}")
     if pi_b is not None:
         parts.append(f"pib{pi_b:g}")
     if server_lr is not None:
@@ -2662,10 +2676,165 @@ def hpc67(chosen, seeds=SEEDS, warmup=()):
     return Session("hpc67", "SmolLM3-3B 上为什么只打平：测试", tuple(runs), (), (), notes)
 
 
+
+# --- hpc68 and hpc69: larger models on both kinds of task (2026-12-05, evening, exploratory) ---------------------------
+MODEL_TASKS = ("t5", "t6")   # HumAID on Qwen2.5-3B, RESISC45 on ViT-L/16 (config.TASKS)
+# (configuration whose grid selects the step, configuration of the test runs)
+MODEL_CONFIGS = (("revised_all", "all_avg"), ("backbone", "backbone_avg"), ("per_node_all", "per_node_all_avg"), ("ideal", "ideal_avg"))
+
+
+def model_key(config, rows):
+    return config + ("+hr" if rows else "")
+
+
+def hpc68():
+    """Server-step grids on two larger models, one per kind of task (exploratory). HumAID on Qwen2.5-3B (36 blocks):
+    T1's model family at SmolLM3-3B's depth, so that the tie of the three in-orbit methods on SmolLM3-3B (hpc55) can be
+    told apart from the family of the model. RESISC45 on ViT-L/16 (24 blocks, about 3.5 times ViT-B's compute) with
+    the head rule: whether the lead on the main vision task holds on a larger backbone. Our method, the strong
+    satellites alone, hybrid by node under HO-FL's rule and the ideal (the configurations of hpc54 without zeroth-order
+    flooding); validation, 12 simulated hours, seed 42, steps 1 to 300. hpc69 tests at the selected steps."""
+    runs, tunings = [], []
+    for task in MODEL_TASKS:
+        rows = task == "t6"
+        for config, _ in MODEL_CONFIGS:
+            labels = []
+            for step in STEPS_LONG:
+                runs.append(Run(run_label(task, config, head_rows=rows, server_lr=step, prefix="tune-"), task, config, hours=TUNE_HOURS,
+                                server_lr=step, head_rows=rows))
+                labels.append((step, runs[-1].label))
+            tunings.append(Tuning(task, model_key(config, rows), tuple(labels)))
+    notes = ("探索：两个更大的模型，每种任务一个。HumAID 换成 Qwen2.5-3B（36 层，和 HumAID 主实验的 Qwen2.5-1.5B 同一个系列，和 SmolLM3-3B 一样深），"
+             "用来分开 SmolLM3-3B 上三种在轨方法打平是因为模型大还是因为模型系列；RESISC45 换成 ViT-L/16（24 层，计算量约为 ViT-B 的 3.5 倍，分类头按类别平均），"
+             "看主视觉任务上的领先在更大的骨干上还在不在。数据、划分、客户端步长和对应的主任务相同，分界在层数的 1/4、1/2、3/4。",
+             "选服务器步长：验证集，12 个仿真小时，种子 42，步长 1 到 300。我们的方法、只让强星训练、按节点混合（HO-FL 的一阶规则、步长搜索）、理想中心化。hpc69 用选出的步长测试。")
+    return Session("hpc68", "更大的模型（Qwen2.5-3B、ViT-L/16）：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc69(steps68, top68, seeds=SEEDS):
+    """The test runs of hpc68's grids: HumAID on Qwen2.5-3B and RESISC45 on ViT-L/16 (head rule), test split, 24
+    simulated hours, ``seeds``, at the steps hpc68 selected (``steps68``: ``{(task, model_key): step}``; ``top68``: the
+    largest step each grid tried); the in-orbit configurations evaluate the served average too. Where a selected step
+    is the largest tried, one more grid run a step above it, as the selection rule asks."""
+    keys = [(task, model_key(config, task == "t6")) for task in MODEL_TASKS for config, _ in MODEL_CONFIGS]
+    missing = sorted(key for key in keys if key not in steps68)
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give the root of hpc68")
+    runs, tunings, edge = [], [], []
+    for task in MODEL_TASKS:
+        rows = task == "t6"
+        for tuned, config in MODEL_CONFIGS:
+            key = model_key(tuned, rows)
+            for seed in seeds:
+                runs.append(Run(run_label(task, config, head_rows=rows, seed=seed), task, config, seed=seed, eval_split="test", head_rows=rows,
+                                server_lr=steps68[task, key]))
+            if steps68[task, key] == top68[task, key]:
+                step = NEXT_STEP[top68[task, key]]
+                runs.append(Run(run_label(task, tuned, head_rows=rows, server_lr=step, prefix="tune-"), task, tuned, hours=TUNE_HOURS,
+                                server_lr=step, head_rows=rows))
+                tunings.append(Tuning(task, key, ((step, runs[-1].label),)))
+                edge.append(f"{task} {key}: {top68[task, key]:g} -> {step:g}")
+    notes = (f"探索：HumAID（Qwen2.5-3B）和 RESISC45（ViT-L/16，分类头按类别平均），测试集，24 个仿真小时，种子 {seeds[0]} 到 {seeds[-1]}，"
+             "用 hpc68 选出的步长；在轨的配置同时评估一个轨道周期的平均模型。",
+             "选出的步长是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
+    return Session("hpc69", "更大的模型（Qwen2.5-3B、ViT-L/16）：测试", tuple(runs), tuple(tunings), (), notes)
+
+
+# --- hpc70 and hpc71: a constellation half the size (2026-12-05, evening) ---------------------------------------------
+SMALL, SMALL_SIZE = "s4", 60   # config.SCENARIOS: 6 planes of 10 satellites, s1's orbit and classes
+
+
+def small_key(config, rows):
+    return config + ("+hr" if rows else "") + f"+n{SMALL_SIZE}"
+
+
+def hpc70():
+    """Server-step grids on a constellation half the size (s4: 6 planes of 10 satellites, 60 in all, with s1's orbit,
+    classes per plane and data, which the partition spreads over half as many satellites): the third point of the
+    scale study after s1 (120) and s3 (240, hpc52 and hpc53), with s3's configurations, tasks and grid. Validation,
+    12 simulated hours, seed 42, steps 1 to 300. hpc71 tests at the selected steps."""
+    runs, tunings = [], []
+    for task in SCALE_TASKS:
+        rows = task == "t3"
+        for config, _ in SCALE_CONFIGS:
+            labels = []
+            for step in STEPS_LONG:
+                runs.append(Run(run_label(task, config, head_rows=rows, server_lr=step, prefix="tune-", size=SMALL_SIZE), task, config,
+                                hours=TUNE_HOURS, server_lr=step, head_rows=rows, scenario=SMALL))
+                labels.append((step, runs[-1].label))
+            tunings.append(Tuning(task, small_key(config, rows), tuple(labels)))
+    notes = (f"星座 {SMALL}：6 个轨道面 × 每面 10 颗 = 60 颗（主实验 120 颗，hpc52/hpc53 是 240 颗），轨道高度、倾角、每面的星种和数据都和主实验相同，"
+             "同样的训练数据分给一半的卫星。",
+             "选服务器步长：验证集，12 个仿真小时，种子 42，步长 1 到 300。配置和任务同 240 颗的研究：我们的方法、只让强星训练、按节点混合"
+             "（都用 HO-FL 的一阶规则和步长搜索）、理想中心化、地面服务器版 HO-FL 原版（1 个地面站）；RESISC45（分类头平均）、EuroSAT、HumAID。hpc71 用选出的步长测试。")
+    return Session("hpc70", "一半大的星座（60 颗）：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc71(steps70, top70, seeds=SEEDS):
+    """The test runs of hpc70's grids on the constellation of 60 satellites: test split, 24 simulated hours, ``seeds``,
+    at the steps hpc70 selected (``steps70``: ``{(task, small_key): step}``; ``top70``: the largest step each grid
+    tried); the in-orbit configurations evaluate the served average too. Where a selected step is the largest tried,
+    one more grid run a step above it."""
+    keys = [(task, small_key(config, task == "t3")) for task in SCALE_TASKS for config, _ in SCALE_CONFIGS]
+    missing = sorted(key for key in keys if key not in steps70)
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give the root of hpc70")
+    runs, tunings, edge = [], [], []
+    for task in SCALE_TASKS:
+        rows = task == "t3"
+        for tuned, config in SCALE_CONFIGS:
+            key = small_key(tuned, rows)
+            for seed in seeds:
+                runs.append(Run(run_label(task, config, head_rows=rows, seed=seed, size=SMALL_SIZE), task, config, seed=seed, eval_split="test",
+                                head_rows=rows, server_lr=steps70[task, key], scenario=SMALL))
+            if steps70[task, key] == top70[task, key]:
+                step = NEXT_STEP[top70[task, key]]
+                runs.append(Run(run_label(task, tuned, head_rows=rows, server_lr=step, prefix="tune-", size=SMALL_SIZE), task, tuned,
+                                hours=TUNE_HOURS, server_lr=step, head_rows=rows, scenario=SMALL))
+                tunings.append(Tuning(task, key, ((step, runs[-1].label),)))
+                edge.append(f"{task} {key}: {top70[task, key]:g} -> {step:g}")
+    notes = (f"星座 {SMALL}（60 颗），测试集，24 个仿真小时，种子 {seeds[0]} 到 {seeds[-1]}，用 hpc70 选出的步长；在轨的配置同时评估一个轨道周期的平均模型，地面服务器版只有服务器上的模型。",
+             "选出的步长是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
+    return Session("hpc71", "一半大的星座（60 颗）：测试", tuple(runs), tuple(tunings), (), notes)
+
+
+# --- hpc72: faster or slower on-board chips (2026-12-05, evening, exploratory) -----------------------------------------
+CHIP_SPEEDS = (0.5, 3.0, 10.0)   # the GPU and inference-chip satellites compute this many times as fast (strong satellites unchanged)
+# (configuration whose step the main comparison selected, configuration of the runs): the methods whose satellites of
+# the two weaker classes train; the strong satellites alone and the ideal do not depend on those chips.
+CHIP_CONFIGS = (("revised_all", "all_avg"), ("per_node_all", "per_node_all_avg"), ("static_all", "static_all_avg"))
+CHIP_TASKS = ("t3", "t2", "t1")
+
+
+def hpc72(steps):
+    """What on-board compute buys (exploratory, changes a hardware assumption): the GPU satellites and the
+    inference-chip satellites twice as slow, three times and ten times as fast (``slowdown`` 30 and 150 divided by
+    the factor; the strong satellites, the power caps and the batteries unchanged). A faster chip finishes its
+    participation sooner and with less energy, so more satellites make the deadline, and the orbit-aware cut can stay
+    lower (more blocks by backpropagation). Our method, hybrid by node (its split by class does not move) and the
+    static version (its cut does not move), all under HO-FL's rule with the search and the served average, at the
+    steps of the main comparison (``steps``: ``{(task, model_key(config, rows)): step}``; no re-selection for a
+    hardware, which a deployment could not do); RESISC45 with the head rule, EuroSAT, HumAID; test, a day, seeds 42 to
+    46, paired with the main comparison's runs of the same configurations (factor 1)."""
+    keys = [(task, model_key(tuned, task == "t3")) for task in CHIP_TASKS for tuned, _ in CHIP_CONFIGS]
+    missing = sorted(key for key in keys if key not in steps)
+    if missing:
+        raise KeyError(f"no server step for {missing}: give the main comparison's steps")
+    runs = [Run(run_label(task, config, head_rows=task == "t3", seed=seed, chip=speed), task, config, seed=seed, eval_split="test",
+                head_rows=task == "t3", server_lr=steps[task, model_key(tuned, task == "t3")], chip_speed=speed)
+            for task in CHIP_TASKS for tuned, config in CHIP_CONFIGS for speed in CHIP_SPEEDS for seed in SEEDS]
+    notes = ("探索，改变硬件假设：GPU 卫星和推理芯片卫星的算力是原来的 0.5、3、10 倍（强星、功率上限、电池都不变）。算得快，一次参与就更早完成、更省电，"
+             "能赶上截止时间的卫星更多，按轨道调整的分界也能更低（更多层用反向传播）。",
+             "我们的方法、按节点混合（按星种分工，不会动）、静态版（分界不会动），都用 HO-FL 的一阶规则、步长搜索和一个轨道周期的平均模型；"
+             "用主实验选出的步长（不为硬件重选）；RESISC45（分类头平均）、EuroSAT、HumAID；测试集，24 个仿真小时，种子 42 到 46，"
+             "和主实验里同一配置的运行（算力 1 倍）按种子配对。只让强星训练和理想中心化不受这两类芯片影响，不用重跑。")
+    return Session("hpc72", "星上算力变快或变慢", tuple(runs), (), (), notes)
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
             "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58,
-            "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63, "hpc64": hpc64, "hpc65": hpc65, "hpc66": hpc66, "hpc67": hpc67}
+            "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63, "hpc64": hpc64, "hpc65": hpc65, "hpc66": hpc66, "hpc67": hpc67,
+            "hpc68": hpc68, "hpc69": hpc69, "hpc70": hpc70, "hpc71": hpc71, "hpc72": hpc72}
