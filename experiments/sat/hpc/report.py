@@ -96,13 +96,24 @@ def read_run(root, run, ended=True):
     return result
 
 
-def select(tuning, results):
-    """``(selected step or None, {step: score}, note)`` by the rule of section 10.2, continued upwards: the highest
-    score among 1, 3 and 10; while the best is the largest step counted so far and a larger step of the grid has a
-    completed run, that step is counted too (10 -> 30 is the brief's rule; 30 -> 100 the same rule one step on).
-    A run that did not complete takes no part; a tie goes to the smaller step."""
+def select(tuning, results, rule="grid"):
+    """``(selected step or None, {step: score}, note)``.
+
+    ``rule="grid"`` (used since 2026-12-05, when every configuration runs the whole grid 1 to 100): the highest score
+    over the whole grid. ``rule="brief"``: the stepwise rule of section 10.2, continued upwards: the highest score among
+    1, 3 and 10; while the best is the largest step counted so far, the next larger step is counted too. The stepwise
+    rule was a way to save runs; with every run made, it can stop at a noisy dip (3 better than 10, 30 best of all)
+    and then chooses a step far from the best for that configuration. Both are reported; every configuration gets
+    the same rule. A run that did not complete takes no part; a tie goes to the smaller step."""
     scores = {step: (results[label]["last3"] if results[label]["status"] == "COMPLETED" else None) for step, label in tuning.labels}
     grid = sorted(scores)
+    if rule == "grid":
+        counted = {step: score for step, score in scores.items() if score is not None}
+        if not counted:
+            return None, scores, "没有完成的运行"
+        best = max(sorted(counted), key=lambda step: counted[step])
+        brief = select(tuning, results, "brief")[0]
+        return best, scores, "" if brief == best else f"实现说明的逐级规则会选 {brief:g}" if brief is not None else ""
     counted = {step: score for step, score in scores.items() if step in (1.0, 3.0, 10.0) and score is not None}
     if not counted:
         return None, scores, "1、3、10 都没有完成的运行"
@@ -363,8 +374,8 @@ def render(data):
     if data["tunings"]:
         steps = sorted({step for item in data["tunings"] for step in item["labels"]})
         lines += ["## 2 选服务器步长", "",
-                  "最后三次评估的平均验证准确率（%），12 个仿真小时，种子 42。规则：1、3、10 里取最高；最高的是当前最大的步长时，才把网格里下一个更大的步长算进来"
-                  "（10 到 30 是实现说明的规则，30 到 100 是同一条规则往上延伸）；没有完成的运行不参加；相同时取小的。", ""]
+                  "最后三次评估的平均验证准确率（%），12 个仿真小时，种子 42。选定的是整个网格里最高的步长（每种配置都跑了整个网格，规则对所有配置相同）；"
+                  "实现说明的逐级规则（1、3、10 里取最高，最高的是 10 才看 30）在“说明”一栏里，只在它会选得不一样时写出。没有完成的运行不参加；相同时取小的。", ""]
         lines += ["| 任务 | 配置 | " + " | ".join(f"{step:g}" for step in steps) + " | 选定 | 说明 |", "| --- | --- | " + " | ".join("---" for _ in steps) + " | --- | --- |"]
         for item in data["tunings"]:
             cells = []

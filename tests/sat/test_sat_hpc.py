@@ -83,7 +83,7 @@ def scored(**scores):
         value = scores.get(f"lr{step:g}")
         results[f"lr{step:g}"] = ({"status": value, "last3": None} if isinstance(value, str) else
                                   {"status": "COMPLETED" if value is not None else "NOT RUN", "last3": value})
-    return R.select(tuning, results)
+    return R.select(tuning, results, "brief")
 
 
 def test_server_step_is_selected_by_the_rule_of_the_brief():
@@ -278,13 +278,15 @@ def test_staging_copies_trees_with_their_links(tmp_path):
 def test_the_step_rule_goes_on_upwards_while_the_largest_step_is_best():
     tuning = S.Tuning("t2", "backbone", tuple((step, f"s{step:g}") for step in S.STEPS_WIDE))
 
-    def pick(*scores):
+    def pick(*scores, rule="brief"):
         results = {f"s{step:g}": {"status": "COMPLETED", "last3": score} for step, score in zip(S.STEPS_WIDE, scores)}
-        return R.select(tuning, results)[0]
+        return R.select(tuning, results, rule)[0]
     assert pick(0.7, 0.8, 0.9, 0.95, 0.97) == 100.0
     assert pick(0.7, 0.8, 0.9, 0.95, 0.94) == 30.0
     assert pick(0.7, 0.8, 0.9, 0.85, 0.99) == 10.0    # 30 is not better than 10: 100 is never looked at
     assert pick(0.7, 0.9, 0.8, 0.99, 0.99) == 3.0     # 10 is not best: neither 30 nor 100 count
+    # The rule used since every configuration runs the whole grid: the best of the grid, ties to the smaller step.
+    assert pick(0.7, 0.9, 0.8, 0.99, 0.99, rule="grid") == 30.0 and pick(0.7, 0.8, 0.9, 0.95, 0.97, rule="grid") == 100.0
 
 
 def test_paired_contrasts_and_seed_summaries(tmp_path):
