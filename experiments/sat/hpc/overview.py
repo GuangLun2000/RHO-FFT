@@ -44,13 +44,14 @@ def launched_step(root):
 def sessions(results):
     """``{name: (session, data)}`` for every session folder under ``results`` that can be built."""
     found = {}
-    roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9")}
+    roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r")}
     builders = {"hpc1": lambda: S.hpc1(), "hpc2": lambda: S.hpc2(), "hpc4": lambda: S.hpc4(),
                 "hpc3": lambda: S.hpc3(R.steps_from(roots["hpc2"], S.hpc2())),
                 "hpc5": lambda: S.hpc5({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
                 "e3": lambda: S.e3(launched_step(roots["e3"]) or R.steps_from(roots["hpc2"], S.hpc2())[("t2", "revised")]),
                 "hpc6": lambda: S.hpc6(R.steps_from(roots["hpc2"], S.hpc2())), "hpc7": lambda: S.hpc7(),
-                "hpc8": lambda: S.hpc8(R.steps_from(roots["hpc4"], S.hpc4())), "hpc9": lambda: S.hpc9(R.steps_from(roots["hpc4"], S.hpc4()))}
+                "hpc8": lambda: S.hpc8(R.steps_from(roots["hpc4"], S.hpc4())), "hpc9": lambda: S.hpc9(R.steps_from(roots["hpc4"], S.hpc4())),
+                "e3r": lambda: S.e3r(launched_step(roots["e3r"]) or R.steps_from(roots["hpc4"], S.hpc4())[("t3", "revised+hr")])}
     for name, root in roots.items():
         if not (root / "runs").exists():
             continue
@@ -502,13 +503,13 @@ def scarcity_figure(plt, found, out):
     return summary
 
 
-def fault_figure(plt, found, out):
+def fault_figure(plt, found, out, name="e3", filename="faults.png"):
     """E3 in two panels: the test accuracy after a day under every fault, with and without protection (a diverged run
     is counted apart and named above its bar), and the curves of the worst faults on seed 42 with the number of
     distinct replicas the constellation held."""
-    if "e3" not in found:
+    if name not in found:
         return None
-    session, data = found["e3"]
+    session, data = found[name]
     runs = data["runs"]
     table, diverged = {}, {}
     for run in session.runs:
@@ -540,7 +541,8 @@ def fault_figure(plt, found, out):
     axis.set_xticklabels(faults, rotation=30, ha="right")
     axis.set_ylim(0, 105)
     axis.set_ylabel("Test accuracy after 24 h (%)")
-    axis.set_title("(a) EuroSAT, revised method, 3 seeds (div. = diverged, left out of the bar)")
+    task = session.runs[0].task
+    axis.set_title(f"(a) {S.TASK_NAMES[task]}{', head rows' if session.runs[0].head_rows else ''}, revised method, 3 seeds (div.: diverged, not in the bar)")
     axis.legend(loc="lower left")
     axis = axes[1]
     curves = {}
@@ -568,7 +570,7 @@ def fault_figure(plt, found, out):
         result = runs[run.label]
         if not run.faults or not R.usable(result) or result["status"] == "DIVERGED" or run.seed not in clean:
             continue
-        rows = [row for row in R.read_jsonl(out.parent / "e3" / "runs" / run.label / "eval.jsonl") if not row.get("final")]
+        rows = [row for row in R.read_jsonl(out.parent / name / "runs" / run.label / "eval.jsonl") if not row.get("final")]
         if not rows:
             continue
         points.append({"fault": run.faults, "protect": run.protect, "seed": run.seed, "replicas": rows[-1].get("replica_groups", 1),
@@ -586,7 +588,7 @@ def fault_figure(plt, found, out):
     axis.set_title("(c) Loss follows replica inconsistency")
     axis.legend(fontsize=6, loc="upper left")
     figure.tight_layout()
-    figure.savefig(out / "faults.png")
+    figure.savefig(out / filename)
     plt.close(figure)
     return {"final": {f"{fault}|{'protected' if protect else 'bare'}": values for (fault, protect), values in table.items()},
             "diverged": {f"{fault}|{'protected' if protect else 'bare'}": values for (fault, protect), values in diverged.items()},
@@ -635,6 +637,7 @@ def main(argv=None):
                           ("main", lambda: main_figures(plt, found, out)), ("cost", lambda: cost_figure(plt, found, out)),
                           ("curves", lambda: curve_figure(plt, found, out)), ("scarcity", lambda: scarcity_figure(plt, found, out)),
                           ("held_out", lambda: held_figure(plt, found, out)), ("faults", lambda: fault_figure(plt, found, out)),
+                          ("faults_t3", lambda: fault_figure(plt, found, out, "e3r", "faults_t3.png")),
                           ("topology", lambda: topology_figure(plt, args.results, out))):
         summary[name] = builder()
         print(f"{name}: {'drawn' if summary[name] else 'no data yet'}")

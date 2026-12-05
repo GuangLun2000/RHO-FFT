@@ -444,26 +444,35 @@ def hpc5(steps):
     return Session("hpc5", "地面服务器、邻居平均（多种子）、RESISC45", tuple(runs), (), (), notes, (), tuple(contrasts))
 
 
-def e3(step):
-    """E3 (brief v2, section 10.1): the revised method (EuroSAT, its selected server step ``step``) under every fault
-    at two strengths, with and without the protection measures, three seeds, one simulated day, test split; and the
-    same runs without a fault."""
+def e3(step, task="t2", head_rows=False, name="e3"):
+    """E3 (brief v2, section 10.1): the revised method (``task``, its selected server step ``step``; EuroSAT by
+    default) under every fault at two strengths, with and without the protection measures, three seeds, one simulated
+    day, test split; and the same runs without a fault. ``e3r`` is the same on RESISC45 with the head rule, the
+    configuration of the main table."""
     runs, contrasts, labels = [], [], {}
     for seed in SEEDS[:3]:
-        labels[None, True, seed] = run_label("t2", "revised", seed=seed)
-        runs.append(Run(labels[None, True, seed], "t2", "revised", seed=seed, server_lr=step, eval_split="test"))
+        base = run_label(task, "revised", head_rows=head_rows, seed=seed)
+        labels[None, True, seed] = base
+        runs.append(Run(base, task, "revised", seed=seed, server_lr=step, eval_split="test", head_rows=head_rows))
         for fault in FAULTS:
             for protect in (True, False):
-                label = run_label("t2", "revised", seed=seed) + "-" + fault.replace(":", "") + ("" if protect else "-bare")
-                runs.append(Run(label, "t2", "revised", seed=seed, server_lr=step, eval_split="test", faults=fault, protect=protect))
+                label = base + "-" + fault.replace(":", "") + ("" if protect else "-bare")
+                runs.append(Run(label, task, "revised", seed=seed, server_lr=step, eval_split="test", head_rows=head_rows, faults=fault, protect=protect))
                 labels[fault, protect, seed] = label
     for fault in FAULTS:
         contrasts.append(Contrast(f"故障 {fault}：有保护 对 无保护", tuple((seed, labels[fault, True, seed], labels[fault, False, seed]) for seed in SEEDS[:3])))
         contrasts.append(Contrast(f"故障 {fault}（有保护）对 没有故障", tuple((seed, labels[fault, True, seed], labels[None, True, seed]) for seed in SEEDS[:3])))
-    notes = ("修订后的方法，EuroSAT，24 个仿真小时，测试集，种子 42 到 44，服务器步长取 hpc2 选出的值。",
+    where = TASK_NAMES[task] + ("，分类头按类别平均" if head_rows else "")
+    notes = (f"修订后的方法，{where}，24 个仿真小时，测试集，种子 42 到 44，服务器步长 {step:g}（{'hpc4' if task == 't3' else 'hpc2'} 选出的值）。",
              "强星下线：1 个轨道面（0 号）或 3 个（0、4、8 号），第 6 到 12 个仿真小时。激光链路中断、泛洪丢包：每轮每条链路按概率 0.1 或 0.3；比特翻转：每份更新或报告按概率 0.01 或 0.1。",
              "保护措施：汇总节点交接、射频绕行、汇总节点之间补齐报告、数值包络检查。")
-    return Session("e3", "故障与保护措施（E3）", tuple(runs), (), (), notes, (), tuple(contrasts))
+    title = "故障与保护措施（E3）" if name == "e3" else f"故障与保护措施（E3，{where}）"
+    return Session(name, title, tuple(runs), (), (), notes, (), tuple(contrasts))
+
+
+def e3r(step):
+    """E3 on RESISC45 with the head rule (the configuration of the main table), at the step hpc4 selected."""
+    return e3(step, task="t3", head_rows=True, name="e3r")
 
 
 # --- hpc6: where does hybrid order pay off? (2026-12-05) -------------------------------------------------------------------
@@ -624,4 +633,5 @@ def hpc9(steps):
     return Session("hpc9", "RESISC45：面内数据差异与两个仿真日", tuple(runs), (), (), notes, (), tuple(contrasts))
 
 
-SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9}
+SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
+            "e3r": e3r}
