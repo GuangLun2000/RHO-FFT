@@ -584,4 +584,44 @@ def hpc8(steps):
     return Session("hpc8", "RESISC45：主表补到五个种子；强星变少", tuple(runs), (), (), notes, (), tuple(contrasts))
 
 
-SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8}
+# --- hpc9: RESISC45, where the hybrid order pays off and whether the others catch up (2026-12-05) ---------------------------
+REGIME_T3 = ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "per_node")
+LONG_T3 = ("ideal", "backbone", "backbone_mom90", "revised", "per_node")
+
+
+def hpc9(steps):
+    """RESISC45 with the head rule (the vision method of the main table), test split, the steps hpc4 selected
+    (``steps``), three seeds: (a) how different the satellites of one plane are in what they hold (within-plane
+    Dirichlet concentration 0.1, 0.5, 100; the default 5 is the main table), one simulated day; (b) two simulated days
+    with the usual data: does the backbone-only method catch up given time?"""
+    needed = [("t3", config + "+hr") for config in REGIME_T3 + LONG_T3]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc4 and read its report first")
+    runs, contrasts, labels = [], [], {}
+    for alpha in ALPHAS:
+        for config in REGIME_T3:
+            for seed in SEEDS[:3]:
+                label = run_label("t3", config, head_rows=True, seed=seed) + f"-sa{alpha:g}"
+                runs.append(Run(label, "t3", config, seed=seed, server_lr=steps["t3", config + "+hr"], eval_split="test", head_rows=True,
+                                satellite_alpha=alpha))
+                labels[config, alpha, seed] = label
+    for config in LONG_T3:
+        for seed in SEEDS[:3]:
+            label = run_label("t3", config, head_rows=True, seed=seed) + "-48h"
+            runs.append(Run(label, "t3", config, seed=seed, hours=48.0, server_lr=steps["t3", config + "+hr"], eval_split="test", head_rows=True))
+            labels[config, "48h", seed] = label
+    for alpha in ALPHAS + ("48h",):
+        where = f"面内数据差异 α={alpha:g}" if alpha != "48h" else "两个仿真日"
+        for ours in ("revised", "revised_nosearch"):
+            for other in ("backbone", "backbone_mom90", "per_node"):
+                if (ours, alpha, 42) in labels and (other, alpha, 42) in labels:
+                    contrasts.append(Contrast(f"RESISC45，分类头按类别平均，{where}：{CONFIGS[ours][2]} 对 {CONFIGS[other][2]}",
+                                              tuple((seed, labels[ours, alpha, seed], labels[other, alpha, seed]) for seed in SEEDS[:3])))
+    notes = ("RESISC45，分类头按类别平均，测试集，种子 42 到 44；各配置用 hpc4 选出的服务器步长（分类头按类别平均的那一列）。",
+             "面内数据差异：同一轨道面里各颗卫星的类别分布从 Dirichlet(α × 轨道面的分布) 抽取；α 越小，弱卫星手里的数据和强星越不一样。默认 α=5 的结果在主表（hpc5、hpc8）。",
+             "两个仿真日：同样的设置跑 48 小时，看只让强星训练会不会追上。")
+    return Session("hpc9", "RESISC45：面内数据差异与两个仿真日", tuple(runs), (), (), notes, (), tuple(contrasts))
+
+
+SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9}

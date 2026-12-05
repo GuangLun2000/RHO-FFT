@@ -44,13 +44,13 @@ def launched_step(root):
 def sessions(results):
     """``{name: (session, data)}`` for every session folder under ``results`` that can be built."""
     found = {}
-    roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8")}
+    roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9")}
     builders = {"hpc1": lambda: S.hpc1(), "hpc2": lambda: S.hpc2(), "hpc4": lambda: S.hpc4(),
                 "hpc3": lambda: S.hpc3(R.steps_from(roots["hpc2"], S.hpc2())),
                 "hpc5": lambda: S.hpc5({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
                 "e3": lambda: S.e3(launched_step(roots["e3"]) or R.steps_from(roots["hpc2"], S.hpc2())[("t2", "revised")]),
                 "hpc6": lambda: S.hpc6(R.steps_from(roots["hpc2"], S.hpc2())), "hpc7": lambda: S.hpc7(),
-                "hpc8": lambda: S.hpc8(R.steps_from(roots["hpc4"], S.hpc4()))}
+                "hpc8": lambda: S.hpc8(R.steps_from(roots["hpc4"], S.hpc4())), "hpc9": lambda: S.hpc9(R.steps_from(roots["hpc4"], S.hpc4()))}
     for name, root in roots.items():
         if not (root / "runs").exists():
             continue
@@ -189,21 +189,177 @@ def bars(plt, rows, title, path, label_of=lambda row: SHORT.get(row["config"], r
     return {label_of(row): (row["final"]["mean"], row["final"]["sd"], row["done"]) for row in rows}
 
 
+MAIN_SOURCES = ("hpc3", "hpc5", "hpc8")      # one simulated day, test split: the seeds of a configuration may come from several
+OURS = ("revised", "revised_restart90")
+
+
+def merged_main(found):
+    """``{(task, config, head_rows): {"steps": set, "seeds": {seed: result}}}`` over every run of one simulated day on
+    the test split with the usual data (no scarcity, no held-out class, no fault, the default within-plane spread)."""
+    table = {}
+    for name in MAIN_SOURCES:
+        if name not in found:
+            continue
+        session, data = found[name]
+        for run in session.runs:
+            if run.hours != 24.0 or run.eval_split != "test" or run.zonly or run.pi_b or run.faults or run.satellite_alpha:
+                continue
+            result = data["runs"].get(run.label)
+            if not R.usable(result):
+                continue
+            entry = table.setdefault((run.task, run.config + ("+3gs" if run.gs3 else ""), run.head_rows), {"steps": set(), "seeds": {}})
+            entry["steps"].add(run.server_lr)
+            entry["seeds"][run.seed] = {**result, "session": name}
+    return table
+
+
+def main_rows(table):
+    """Per configuration: end accuracy and mean over the day (mean and spread over seeds; a diverged run counts with
+    its last evaluation and is named), hours to 95% of the ideal run's mean end accuracy; paired contrasts of our
+    configurations against every other over the seeds both have (brief v2, section 10.3)."""
+    rows, contrasts = [], []
+
+    def stats(values):
+        values = [value for value in values if value is not None]
+        return {"mean": statistics.mean(values), "sd": statistics.stdev(values) if len(values) > 1 else 0.0, "n": len(values)} if values else None
+
+    for (task, config, rule), entry in sorted(table.items()):
+        seeds = entry["seeds"]
+        ideal = table.get((task, "ideal", rule))
+        target = 0.95 * statistics.mean(result["final"] for result in ideal["seeds"].values()) if ideal else None
+        reach = [next((hours for hours, value in result.get("curve", []) if value >= target), None) for result in seeds.values()] if target else []
+        rows.append({"task": task, "config": config, "head_rows": rule, "steps": sorted(entry["steps"]), "seeds": sorted(seeds),
+                     "sessions": sorted({result["session"] for result in seeds.values()}),
+                     "diverged": sorted(seed for seed, result in seeds.items() if result["status"] == "DIVERGED"),
+                     "final": stats([result["final"] for result in seeds.values()]), "auc": stats([result.get("auc") for result in seeds.values()]),
+                     "reach_95": stats([value for value in reach if value is not None]), "never_reached": sum(value is None for value in reach) if target else None})
+    results = {f"{task}|{config}|{rule}|{seed}": result for (task, config, rule), entry in table.items() for seed, result in entry["seeds"].items()}
+    for (task, ours, rule), entry in sorted(table.items()):
+        if ours not in OURS:
+            continue
+        for (task_b, other, rule_b), other_entry in sorted(table.items()):
+            if task_b != task or rule_b != rule or other == ours:
+                continue
+            common = sorted(set(entry["seeds"]) & set(other_entry["seeds"]))
+            if len(common) < 2:
+                continue
+            item = S.Contrast(f"{task}|{ours}|{other}|{rule}", tuple((seed, f"{task}|{ours}|{rule}|{seed}", f"{task}|{other}|{rule}|{seed}") for seed in common))
+            result = R.contrast(item, results)
+            result.update(task=task, ours=ours, other=other, head_rows=rule)
+            contrasts.append(result)
+    return rows, contrasts
+
+
 def main_figures(plt, found, out):
+    rows, contrasts = main_rows(merged_main(found))
+    if not rows:
+        return None
     tables = {}
-    rows = []
-    for name in ("hpc3", "hpc5"):
-        if name in found:
-            rows += [row for row in found[name][1]["groups"] if row["hours"] == 24.0 and row["pi_b"] is None and not row["zonly"]
-                     and "+" not in row["config"] and row["seeds"] >= 3]
     for task in ("t2", "t1", "t3"):
         for rule in (False, True):
-            chosen = [row for row in rows if row["task"] == task and row["head_rows"] == rule]
-            if chosen:
-                suffix = "_hr" if rule else ""
-                tables[f"{task}{suffix}"] = bars(plt, chosen, f"{S.TASK_NAMES[task]}{', head rows by class' if rule else ''}: one simulated day",
-                                                 out / f"main_{task}{suffix}.png")
-    return tables
+            chosen = [row for row in rows if row["task"] == task and row["head_rows"] == rule and row["final"] and row["final"]["n"] >= 2]
+            if not chosen:
+                continue
+            chosen.sort(key=lambda row: row["final"]["mean"])
+            figure, axis = plt.subplots(figsize=(7.2, 0.32 * len(chosen) + 1.3))
+            for index, row in enumerate(chosen):
+                colour = COLOURS.get(row["config"].split("+")[0], ("#444444", "o", "-"))[0]
+                mean, sd = 100 * row["final"]["mean"], 100 * row["final"]["sd"]
+                axis.barh(index, mean, xerr=sd, color=colour, alpha=0.85, error_kw={"elinewidth": 0.8})
+                note = f"{mean:.1f} ± {sd:.1f} (n={row['final']['n']}{', ' + str(len(row['diverged'])) + ' div.' if row['diverged'] else ''})"
+                axis.text(mean + 0.4, index, note, va="center", fontsize=7)
+            axis.set_yticks(range(len(chosen)))
+            axis.set_yticklabels([SHORT.get(row["config"], row["config"].replace("+3gs", ", 3 stations")) for row in chosen], fontsize=7)
+            axis.set_xlim(max(0, min(100 * row["final"]["mean"] for row in chosen) - 10), 100)
+            axis.set_xlabel("Test accuracy after one simulated day, mean ± sd over seeds (%)")
+            axis.set_title(f"{S.TASK_NAMES[task]}{', head rows by class' if rule else ''}: each method at its best server step")
+            figure.tight_layout()
+            suffix = "_hr" if rule else ""
+            figure.savefig(out / f"main_{task}{suffix}.png")
+            plt.close(figure)
+            tables[f"{task}{suffix}"] = [row["config"] for row in chosen]
+    (out / "main_table.md").write_text(main_markdown(rows, contrasts), encoding="utf-8")
+    return {"rows": rows, "contrasts": [{key: value for key, value in item.items() if key != "diffs"} | {"diffs": [[seed, diff] for seed, diff, _, _ in item["diffs"]]}
+                                        for item in contrasts], "figures": tables}
+
+
+def main_markdown(rows, contrasts):
+    """The main table across sessions in Chinese, for the analysis documents."""
+    lines = ["# 主表：一个仿真日、测试集、各方法在自己最好的服务器步长下", "",
+             "由 `experiments/sat/hpc/overview.py` 从 hpc3、hpc5、hpc8 的运行目录生成；同一配置的种子可能来自不同会话（见“会话”一栏）。", ""]
+    for task in ("t2", "t3", "t1"):
+        for rule in (False, True):
+            chosen = [row for row in rows if row["task"] == task and row["head_rows"] == rule and row["final"]]
+            if not chosen:
+                continue
+            chosen.sort(key=lambda row: -row["final"]["mean"])
+            lines += [f"## {S.TASK_NAMES[task]}{'，分类头按类别平均' if rule else ''}", "",
+                      "| 配置 | 步长 | 种子 | 结束时（%） | 全天平均（%） | 到理想 95% 的小时 | 会话 |", "| --- | --- | --- | --- | --- | --- | --- |"]
+            for row in chosen:
+                name = S.CONFIGS.get(row["config"].replace("+3gs", ""), (None, None, row["config"]))[2] + ("，3 个地面站" if "+3gs" in row["config"] else "")
+                final = f"{100 * row['final']['mean']:.1f} ± {100 * row['final']['sd']:.1f}" + (f"（{len(row['diverged'])} 个发散）" if row["diverged"] else "")
+                auc = f"{100 * row['auc']['mean']:.1f}" if row["auc"] else ""
+                reach = (f"{row['reach_95']['mean']:.1f}" if row["reach_95"] else "") + (f"（{row['never_reached']} 个没到）" if row["never_reached"] else "")
+                lines.append(f"| {name} | {', '.join(f'{step:g}' for step in row['steps'])} | {len(row['seeds'])} | {final} | {auc} | {reach} | {', '.join(row['sessions'])} |")
+            lines.append("")
+            chosen_contrasts = [item for item in contrasts if item["task"] == task and item["head_rows"] == rule]
+            if chosen_contrasts:
+                lines += ["配对比较（结束时准确率，个点；“成立”：每个种子的差都为正且平均差大于两倍标准误）：", "",
+                          "| 比较 | 种子 | 平均差 | 标准误 | 判定 |", "| --- | --- | --- | --- | --- |"]
+                for item in chosen_contrasts:
+                    verdict = "成立" if item["holds"] else "反过来成立" if item["reversed"] else "无法判断"
+                    se = f"{100 * item['se']:.2f}" if item["se"] is not None else ""
+                    lines.append(f"| {S.CONFIGS[item['ours']][2]} 对 {S.CONFIGS.get(item['other'].replace('+3gs', ''), (None, None, item['other']))[2]}"
+                                 f"{'，3 个地面站' if '+3gs' in item['other'] else ''} | {item['n']} | {100 * item['mean']:+.2f} | {se} | {verdict} |")
+                lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def cost_figure(plt, found, out):
+    """What each method spends for its accuracy over one simulated day (test split, no head rule, mean over seeds):
+    bytes sent over all links of the constellation (laser, radio, ground) and the energy of a satellite (compute and
+    transmit, averaged over the 120 satellites: per plane 1 backbone, 4 hybrid, 5 forward-only)."""
+    table = merged_main(found)
+    shares = {"B": 1, "H": 4, "Z": 5}
+    points = {}
+    for (task, config, rule), entry in table.items():
+        if rule:
+            continue
+        sent, energy, accuracy = [], [], []
+        for seed, result in entry["seeds"].items():
+            summary = R.read_json(out.parent / result["session"] / "runs" / result["label"] / "summary.json")
+            if not summary or not summary.get("bytes_per_day"):
+                continue
+            sent.append(sum(summary["bytes_per_day"].values()) / 1e9)
+            parts = summary["energy_wh_per_satellite_day"]
+            energy.append(sum(shares[kind] * (parts["compute"].get(kind, 0.0) + parts["transmit"].get(kind, 0.0)) for kind in shares) / sum(shares.values()))
+            accuracy.append(100 * result["final"])
+        if accuracy:
+            points[task, config] = {"gb_per_day": statistics.mean(sent), "wh_per_satellite_day": statistics.mean(energy),
+                                    "accuracy": statistics.mean(accuracy), "seeds": len(accuracy)}
+    tasks = [task for task in ("t3", "t2", "t1") if any(key[0] == task for key in points)]
+    if not tasks:
+        return None
+    figure, axes = plt.subplots(2, len(tasks), figsize=(4.6 * len(tasks), 7.0), squeeze=False)
+    for column, task in enumerate(tasks):
+        chosen = {config: point for (t, config), point in points.items() if t == task}
+        for row, (field, label) in enumerate((("gb_per_day", "GB sent per simulated day, whole constellation"),
+                                              ("wh_per_satellite_day", "Wh per satellite per simulated day"))):
+            axis = axes[row][column]
+            for config, point in chosen.items():
+                colour, marker, _ = COLOURS.get(config.split("+")[0], ("#444444", "o", "-"))
+                axis.scatter(point[field], point["accuracy"], color=colour, marker=marker, s=40, zorder=3)
+                axis.annotate(SHORT.get(config, config.replace("+3gs", ", 3 st.")), (point[field], point["accuracy"]), fontsize=5.5,
+                              xytext=(3, 2), textcoords="offset points")
+            axis.set_xlabel(label)
+            axis.set_ylabel("Test accuracy after a day (%)")
+            if field == "gb_per_day":
+                axis.set_xscale("symlog", linthresh=1.0)
+            axis.set_title(f"{S.TASK_NAMES[task]}: accuracy against {'traffic' if row == 0 else 'energy'}")
+    figure.tight_layout()
+    figure.savefig(out / "cost.png")
+    plt.close(figure)
+    return {f"{task}:{config}": point for (task, config), point in points.items()}
 
 
 def curve_figure(plt, found, out):
@@ -263,28 +419,87 @@ def scarcity_figure(plt, found, out):
     return table
 
 
+def day_runs(found, keep):
+    """``{key: {seed: result}}`` over the one-day test-split runs of hpc3, hpc5 and hpc8 that ``keep(run)`` maps to
+    a key (``None``: left out)."""
+    table = {}
+    for name in MAIN_SOURCES:
+        if name not in found:
+            continue
+        session, data = found[name]
+        for run in session.runs:
+            if run.hours != 24.0 or run.eval_split != "test" or run.faults or run.satellite_alpha:
+                continue
+            key = keep(run)
+            result = data["runs"].get(run.label)
+            if key is None or not R.usable(result):
+                continue
+            table.setdefault(key, {})[run.seed] = result
+    return table
+
+
 def held_figure(plt, found, out):
-    if "hpc3" not in found:
+    """The class held only by forward-only satellites (River), on EuroSAT and RESISC45: its accuracy per method."""
+    table = day_runs(found, lambda run: (run.task, run.config, run.head_rows) if run.zonly else None)
+    table = {key: seeds for key, seeds in table.items() if any(result.get("held_out") is not None for result in seeds.values())}
+    tasks = [task for task in ("t2", "t3") if any(key[0] == task for key in table)]
+    if not tasks:
         return None
-    rows = [row for row in found["hpc3"][1]["groups"] if row["zonly"] and row["held_out"]]
-    if not rows:
-        return None
-    rows.sort(key=lambda row: (row["config"], row["head_rows"]))
-    figure, axis = plt.subplots(figsize=(6.5, 3.6))
-    labels, table = [], {}
-    for index, row in enumerate(rows):
-        colour = COLOURS[row["config"]][0]
-        axis.bar(index, 100 * row["held_out"]["mean"], yerr=100 * row["held_out"]["sd"], color=colour, alpha=0.9 if row["head_rows"] else 0.4)
-        labels.append(f"{SHORT[row['config']]}{' (head rows)' if row['head_rows'] else ''}")
-        table[labels[-1]] = (row["held_out"]["mean"], row["final"]["mean"] if row["final"] else None)
-    axis.set_xticks(range(len(rows)))
-    axis.set_xticklabels(labels, rotation=35, ha="right", fontsize=7)
-    axis.set_ylabel("Accuracy on River (%)")
-    axis.set_title("EuroSAT: River held only by forward-only satellites")
+    figure, axes = plt.subplots(1, len(tasks), figsize=(5.6 * len(tasks), 3.8), squeeze=False)
+    summary = {}
+    for axis, task in zip(axes[0], tasks):
+        keys = sorted((key for key in table if key[0] == task), key=lambda key: (key[2], key[1]))
+        labels = []
+        for index, key in enumerate(keys):
+            values = [100 * result["held_out"] for result in table[key].values() if result.get("held_out") is not None]
+            finals = [100 * result["final"] for result in table[key].values()]
+            colour = COLOURS[key[1]][0]
+            axis.bar(index, statistics.mean(values), yerr=statistics.stdev(values) if len(values) > 1 else 0, color=colour, alpha=0.9 if key[2] else 0.45)
+            axis.text(index, statistics.mean(values) + 2, f"{statistics.mean(values):.0f}", ha="center", fontsize=7)
+            labels.append(f"{SHORT[key[1]]}{' (head rows)' if key[2] else ''}")
+            summary[f"{task}:{key[1]}{'+hr' if key[2] else ''}"] = {"river": statistics.mean(values), "overall": statistics.mean(finals), "seeds": len(values)}
+        axis.set_xticks(range(len(keys)))
+        axis.set_xticklabels(labels, rotation=35, ha="right", fontsize=7)
+        axis.set_ylim(0, 105)
+        axis.set_ylabel("Test accuracy on River after a day (%)")
+        axis.set_title(f"{S.TASK_NAMES[task]}: River held only by forward-only satellites")
     figure.tight_layout()
     figure.savefig(out / "held_out.png")
     plt.close(figure)
-    return table
+    return summary
+
+
+def scarcity_figure(plt, found, out):
+    """Fewer backbone satellites (their invitation probability from 0.5 down to 0.05): EuroSAT (hpc3) and RESISC45
+    (hpc8; the point at 0.5 is the main comparison of hpc5 and hpc8)."""
+    table = day_runs(found, lambda run: None if run.zonly or run.head_rows else (run.task, run.config, run.pi_b if run.pi_b is not None else 0.5))
+    configs = ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_fixed90", "per_node")
+    tasks = [task for task in ("t2", "t3") if any(key[0] == task and key[2] < 0.5 for key in table)]
+    if not tasks:
+        return None
+    figure, axes = plt.subplots(1, len(tasks), figsize=(5.6 * len(tasks), 3.8), squeeze=False)
+    summary = {}
+    for axis, task in zip(axes[0], tasks):
+        for config in configs:
+            points = sorted((pi, seeds) for (t, c, pi), seeds in table.items() if t == task and c == config)
+            if len(points) < 2 or not any(pi < 0.5 for pi, _ in points):
+                continue
+            colour, marker, style = COLOURS[config]
+            means = [100 * statistics.mean(result["final"] for result in seeds.values()) for _, seeds in points]
+            spread = [100 * statistics.stdev(result["final"] for result in seeds.values()) if len(seeds) > 1 else 0 for _, seeds in points]
+            axis.errorbar([pi for pi, _ in points], means, yerr=spread, color=colour, marker=marker, linestyle=style, label=SHORT[config], capsize=2)
+            summary[f"{task}:{config}"] = {f"{pi:g}": {"mean": mean, "seeds": len(seeds)} for (pi, seeds), mean in zip(points, means)}
+        axis.set_xscale("log")
+        axis.set_xticks([0.05, 0.1, 0.25, 0.5])
+        axis.set_xticklabels(["0.05", "0.1", "0.25", "0.5"])
+        axis.set_xlabel("Invitation probability of backbone satellites")
+        axis.set_ylabel("Test accuracy after a day (%)")
+        axis.set_title(f"{S.TASK_NAMES[task]}: fewer backbone satellites")
+        axis.legend(fontsize=6)
+    figure.tight_layout()
+    figure.savefig(out / "scarcity.png")
+    plt.close(figure)
+    return summary
 
 
 def fault_figure(plt, found, out):
@@ -417,7 +632,7 @@ def main(argv=None):
                                    "launch": {key: data["launch"].get(key) for key in ("commit", "gpus", "started_at", "finished_at", "wall_s", "gpu_hours")}}
                             for name, (_, data) in found.items()}}
     for name, builder in (("step_sensitivity", lambda: step_figure(plt, found, out)), ("tuned_best", lambda: tuned_figure(plt, found, out)),
-                          ("main", lambda: main_figures(plt, found, out)),
+                          ("main", lambda: main_figures(plt, found, out)), ("cost", lambda: cost_figure(plt, found, out)),
                           ("curves", lambda: curve_figure(plt, found, out)), ("scarcity", lambda: scarcity_figure(plt, found, out)),
                           ("held_out", lambda: held_figure(plt, found, out)), ("faults", lambda: fault_figure(plt, found, out)),
                           ("topology", lambda: topology_figure(plt, args.results, out))):

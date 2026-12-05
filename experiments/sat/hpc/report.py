@@ -490,6 +490,8 @@ def main(argv=None):
         session = S.hpc6(steps_from(args.tuned_from, S.hpc2()))
     elif args.session == "hpc8":
         session = S.hpc8(steps_from(args.tuned_from, S.hpc4()))
+    elif args.session == "hpc9":
+        session = S.hpc9(steps_from(args.tuned_from, S.hpc4()))
     elif args.session == "e3":
         session = S.e3(steps_from(args.tuned_from, S.hpc2())["t2", "revised"])
     elif args.session == "hpc5":
