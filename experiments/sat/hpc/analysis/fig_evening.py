@@ -1,6 +1,6 @@
 """Figures of the evening sessions of 2026-12-05.
-- knobs: every exploratory knob (constellation size, on-board compute, radio gain, solar input, GPU satellites per plane)
-  on every task: the mean over seeds 42 to 46 with one standard deviation, the served average; a knob's default is the
+- knobs: every exploratory knob (constellation size, on-board compute, radio gain, solar input, GPU satellites per plane,
+  how alike the planes' data are) on every task: the mean over seeds 42 to 46 with one standard deviation, the served average; a knob's default is the
   main comparison's run. Configurations a knob does not touch (the strong satellites alone, the ideal) are drawn as
   flat lines at their main-comparison value, except for the constellation size, which they depend on.
 - models: the four configurations of the model-size scan (hpc69 and the main comparison) per model.
@@ -13,10 +13,12 @@ import matplotlib.pyplot as plt
 import afternoon as A
 
 COLOURS = {"all_avg": "#5d4037", "per_node_all_avg": "#00897b", "static_all_avg": "#fb8c00", "backbone_avg": "#e53935",
-           "ideal_avg": "#222222", "ground_line_avg": "#1e88e5", "ground": "#90caf9"}
+           "ideal_avg": "#222222", "ground_line_avg": "#1e88e5", "ground": "#90caf9", "ground3": "#0d47a1"}
 NAMES = {"all_avg": "Our method", "per_node_all_avg": "Hybrid by node (our rule, search)", "static_all_avg": "Static cut (our rule, search)",
          "backbone_avg": "Strong satellites only", "ideal_avg": "Centralised (reference)", "ground_line_avg": "HO-FL, ground server + our search",
-         "ground": "HO-FL, ground server (original)"}
+         "ground": "HO-FL, ground server (original)", "ground3": "HO-FL, 3 ground stations, our compute + search"}
+# Configurations whose run label carries more than the configuration's name (hpc63's closest competitor).
+LABELS = {"ground3": "{task}-ground_line_avg-3gs{rows}-e10{part}-s{{s}}"}
 TASKS = (("t3", "-hr", "RESISC45"), ("t2", "", "EuroSAT"), ("t1", "", "HumAID"))
 MOVING = ("all_avg", "per_node_all_avg", "static_all_avg")
 FLAT = ("backbone_avg", "ideal_avg")
@@ -26,8 +28,15 @@ KNOBS = (("Satellites in the constellation", [("-n60", 60), (None, 120), ("-n240
           + [(f"-chip{s:g}", s) for s in (3.0, 10.0)], MOVING),
          ("In-plane radio gain (dBi per end)", [(f"-rf{g:g}", g) for g in (10.0, 12.0, 15.0)] + [(None, 20.0)], MOVING + ("ground_line_avg",)),
          ("Solar input (x default)", [("-solar0.5", 0.5), (None, 1.0)], MOVING + ("ground_line_avg",)),
-         ("GPU satellites per plane (of 9)", [(f"-gpu{n}", n) for n in (0, 2)] + [(None, 4)] + [(f"-gpu{n}", n) for n in (7, 9)], MOVING))
+         ("GPU satellites per plane (of 9)", [(f"-gpu{n}", n) for n in (0, 2)] + [(None, 4)] + [(f"-gpu{n}", n) for n in (7, 9)], MOVING),
+         ("How alike the planes' data are", [("-alike", 0), (None, 1), ("-apart", 2)],
+          ("all_avg", "per_node_all_avg", "backbone_avg", "ideal_avg", "ground_line_avg", "ground3")))
 LOG_X = {"On-board compute (x default speed)"}
+TICKS = {"How alike the planes' data are": ["alike", "main comparison", "apart"]}
+
+
+def label_of(task, config, rows, part):
+    return LABELS.get(config, "{task}-{config}{rows}{part}-s{{s}}").format(task=task, config=config, rows=rows, part=part or "")
 
 
 def stats(label):
@@ -45,7 +54,7 @@ def knobs(out):
             axis = axes[row][col]
             means = []   # the range follows the means: one collapsed seed would otherwise stretch it (EuroSAT, 240 satellites)
             for config in moving:
-                points = [(x, stats(f"{task}-{config}{rows}{part or ''}-s{{s}}")) for part, x in settings]
+                points = [(x, stats(label_of(task, config, rows, part))) for part, x in settings]
                 points = [(x, value) for x, value in points if value]
                 means += [m for _, (m, _) in points]
                 if points:
@@ -64,7 +73,9 @@ def knobs(out):
             if title in LOG_X:
                 axis.set_xscale("log")
             axis.set_xticks([x for _, x in settings])
-            axis.set_xticklabels([f"{x:g}" for _, x in settings], fontsize=8)
+            axis.set_xticklabels(TICKS.get(title, [f"{x:g}" for _, x in settings]), fontsize=8)
+            if title in TICKS:   # categories: room for the labels at both ends
+                axis.set_xlim(-0.4, len(settings) - 0.6)
             axis.grid(alpha=0.3)
             if row == 0:
                 axis.set_title(name)

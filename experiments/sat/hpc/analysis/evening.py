@@ -1,12 +1,12 @@
 """The sessions of 2026-12-05 evening (hpc67 to hpc77): every comparison they were run for, as paired contrasts over
 seeds (acc.contrast), with the helpers of afternoon.py. Reads every session folder under HPC_RESULTS.
-Usage: HPC_RESULTS=<merged folder> python evening.py [section ...]   (sections: I J K L M N O P; default all)"""
+Usage: HPC_RESULTS=<merged folder> python evening.py [section ...]   (sections: I J K L M N O P Q; default all)"""
 import sys
 
 import afternoon as A
 
 S42 = A.S42
-WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("IJKLMNOP")
+WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("IJKLMNOPQ")
 VISION_ROWS = {"t3": "-hr", "t6": "-hr"}
 NAMES = {"t1": "HumAID（Qwen2.5-1.5B）", "t2": "EuroSAT", "t3": "RESISC45（分类头平均）", "t4": "HumAID（SmolLM3-3B）",
          "t5": "HumAID（Qwen2.5-3B）", "t6": "RESISC45（ViT-L/16，分类头平均）", "t7": "HumAID（Qwen2.5-0.5B）"}
@@ -150,7 +150,37 @@ def section_p():
             line(f"{name}：三个一起减原来", A.values(f"{task}-{config}{rows}{part}-s{{s}}", S42, True), A.values(f"{task}-{config}{rows}-s{{s}}", S42, True))
 
 
+# (name, configuration, label part after the head rule): the label of the closest competitor carries its local steps
+MIX_ROWS = (("我们的方法", "all_avg", ""), ("按节点混合（加强版）", "per_node_all_avg", ""), ("只让强星训练", "backbone_avg", ""),
+            ("理想中心化", "ideal_avg", ""), ("地面服务器版 HO-FL 加步长搜索（1 个地面站）", "ground_line_avg", ""),
+            ("3 个地面站、计算和我们一样多（最近的对照）", "ground_line_avg-3gs", "-e10"))
+MIXES = (("alike", "几乎一样"), (None, "主实验"), ("apart", "差异很大"))
+
+
+def section_q():
+    print("\n## Q hpc78：各轨道面之间的数据有多不同（几乎一样、主实验、差异很大）")
+    for task, rows in MAIN:
+        def label(config, after, mix):
+            return f"{task}-{config}{rows}{after}{'' if mix is None else '-' + mix}-s{{s}}"
+
+        print(f"\n#### {NAMES[task]}（一天结束，平均模型，种子 42 到 46）\n")
+        print("| 配置 | " + " | ".join(word for _, word in MIXES) + " |")
+        print("| --- |" + " --- |" * len(MIXES))
+        for name, config, after in MIX_ROWS:
+            print(f"| {name} | " + " | ".join(A.fmt(A.values(label(config, after, mix), S42, True)) for mix, _ in MIXES) + " |")
+        for mix, word in MIXES:
+            ours = A.values(label("all_avg", "", mix), S42, True)
+            for name, config, after in MIX_ROWS[1:]:
+                line(f"{word}：我们的方法减{name}", ours, A.values(label(config, after, mix), S42, True))
+        for name, config, after in MIX_ROWS:
+            base = A.values(label(config, after, None), S42, True)
+            for mix, word in MIXES:
+                if mix:
+                    line(f"{name}：{word}减主实验", A.values(label(config, after, mix), S42, True), base)
+
+
 if __name__ == "__main__":
-    for key, function in (("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o), ("P", section_p)):
+    for key, function in (("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o), ("P", section_p),
+                          ("Q", section_q)):
         if key in WHICH:
             function()
