@@ -274,7 +274,7 @@ def hpc2():
 
 # --- hpc3: the main comparison with five seeds (2026-12-05) ----------------------------------------------------------------
 MAIN = ("ideal", "backbone", "zo_flood", "full", "revised", "revised_nosearch", "fo_only", "revised_noz", "per_node_brief",
-        "per_node", "static", "static_nosearch")
+        "per_node", "static", "static_nosearch", "backbone_mom90", "revised_fixed90")   # fixed momentum: the FedAvgM-style baselines
 SEEDS = (42, 43, 44, 45, 46)
 SCARCE = (0.25, 0.1, 0.05)
 SCARCE_CONFIGS = ("ideal", "backbone", "revised", "revised_nosearch", "per_node")
@@ -330,7 +330,8 @@ def hpc3(steps):
         for rows in ((False, True) if task == "t2" else (False,)):
             suffix = "，分类头按类别平均" if rows else ""
             for ours in ("revised", "revised_nosearch"):
-                for other in ("backbone", "zo_flood", "per_node_brief", "per_node", "static", "static_nosearch", "full", "fo_only", "revised_noz", "ideal"):
+                for other in ("backbone", "backbone_mom90", "revised_fixed90", "zo_flood", "per_node_brief", "per_node", "static", "static_nosearch",
+                              "full", "fo_only", "revised_noz", "ideal"):
                     if other != ours:
                         contrast(f"{name}{suffix}：{CONFIGS[ours][2]} 对 {CONFIGS[other][2]}", task, ours, other, rows)
     for pi_b in SCARCE:
@@ -391,7 +392,7 @@ def hpc5(steps):
     RESISC45: the main configurations, with and without the head rule, three seeds; and the class held by forward-only
     satellites alone. All one simulated day on the test split, each configuration at its selected step (``steps``:
     hpc2 and hpc4 together)."""
-    needed = [("t2", "revised"), ("t2", "ground"), ("t2", "ground_fill"), ("t2", "ground+3gs"), ("t2", "neighbour"), ("t1", "ground"),
+    needed = [("t2", "ground"), ("t2", "ground_fill"), ("t2", "ground+3gs"), ("t2", "neighbour"), ("t1", "ground"),
               ("t1", "neighbour")] + [("t3", config + rows) for config in MAIN_T3 for rows in ("", "+hr")]
     missing = [key for key in needed if key not in steps]
     if missing:
@@ -406,10 +407,6 @@ def hpc5(steps):
         runs.append(Run(label, task, config, seed=seed, server_lr=steps[task, key], eval_split="test", **switches))
         return label
 
-    for fault in FAULTS:
-        for protect in (True, False):
-            for seed in SEEDS[:3]:
-                labels["fault", fault, protect, seed] = day("t2", "revised", seed, faults=fault, protect=protect)
     for task in ("t2", "t1"):
         for config in ("ground", "neighbour"):
             for seed in SEEDS:
@@ -424,17 +421,36 @@ def hpc5(steps):
     for config in ("ideal", "backbone", "revised", "revised_nosearch"):
         for seed in SEEDS[:3]:
             labels["t3z", config, seed] = day("t3", config, seed, zonly=True, head_rows=True)
-    for fault in FAULTS:
-        contrasts.append(Contrast(f"EuroSAT，故障 {fault}：有保护 对 无保护", tuple((seed, labels["fault", fault, True, seed], labels["fault", fault, False, seed]) for seed in SEEDS[:3])))
     for rows in (False, True):
         for other in MAIN_T3:
             if other not in ("revised",):
                 contrasts.append(Contrast(f"RESISC45{'，分类头按类别平均' if rows else ''}：修订后的方法 对 {CONFIGS[other][2]}",
                                           tuple((seed, labels["t3", "revised", rows, seed], labels["t3", other, rows, seed]) for seed in SEEDS[:3])))
     notes = ("所有运行 24 个仿真小时、测试集；各配置用 hpc2 或 hpc4 选出的服务器步长。",
-             "故障只加在修订后的方法上（EuroSAT，三个种子）：强星下线 1 或 3 个轨道面（第 6 到 12 小时），激光链路中断、泛洪丢包、比特翻转各两档；每档有保护、无保护各一次。",
              "地面服务器版和只和相邻轨道面平均的对照对象在 hpc3（同样的种子和设置）；跨会话的比较在分析里做。")
-    return Session("hpc5", "故障、地面服务器、邻居平均（多种子）、RESISC45", tuple(runs), (), (), notes, (), tuple(contrasts))
+    return Session("hpc5", "地面服务器、邻居平均（多种子）、RESISC45", tuple(runs), (), (), notes, (), tuple(contrasts))
 
 
-SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5}
+def e3(step):
+    """E3 (brief v2, section 10.1): the revised method (EuroSAT, its selected server step ``step``) under every fault
+    at two strengths, with and without the protection measures, three seeds, one simulated day, test split; and the
+    same runs without a fault."""
+    runs, contrasts, labels = [], [], {}
+    for seed in SEEDS[:3]:
+        labels[None, True, seed] = run_label("t2", "revised", seed=seed)
+        runs.append(Run(labels[None, True, seed], "t2", "revised", seed=seed, server_lr=step, eval_split="test"))
+        for fault in FAULTS:
+            for protect in (True, False):
+                label = run_label("t2", "revised", seed=seed) + "-" + fault.replace(":", "") + ("" if protect else "-bare")
+                runs.append(Run(label, "t2", "revised", seed=seed, server_lr=step, eval_split="test", faults=fault, protect=protect))
+                labels[fault, protect, seed] = label
+    for fault in FAULTS:
+        contrasts.append(Contrast(f"故障 {fault}：有保护 对 无保护", tuple((seed, labels[fault, True, seed], labels[fault, False, seed]) for seed in SEEDS[:3])))
+        contrasts.append(Contrast(f"故障 {fault}（有保护）对 没有故障", tuple((seed, labels[fault, True, seed], labels[None, True, seed]) for seed in SEEDS[:3])))
+    notes = ("修订后的方法，EuroSAT，24 个仿真小时，测试集，种子 42 到 44，服务器步长取 hpc2 选出的值。",
+             "强星下线：1 个轨道面（0 号）或 3 个（0、4、8 号），第 6 到 12 个仿真小时。激光链路中断、泛洪丢包：每轮每条链路按概率 0.1 或 0.3；比特翻转：每份更新或报告按概率 0.01 或 0.1。",
+             "保护措施：汇总节点交接、射频绕行、汇总节点之间补齐报告、数值包络检查。")
+    return Session("e3", "故障与保护措施（E3）", tuple(runs), (), (), notes, (), tuple(contrasts))
+
+
+SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3}

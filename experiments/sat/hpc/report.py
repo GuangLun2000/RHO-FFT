@@ -469,6 +469,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.session == "hpc3":
         session = S.hpc3(steps_from(args.tuned_from, S.hpc2()))
+    elif args.session == "e3":
+        session = S.e3(steps_from(args.tuned_from, S.hpc2())["t2", "revised"])
     elif args.session == "hpc5":
         first, second = str(args.tuned_from).split("+")
         session = S.hpc5({**steps_from(first, S.hpc2()), **steps_from(second, S.hpc4())})
