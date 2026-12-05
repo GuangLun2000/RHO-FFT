@@ -150,7 +150,11 @@ def train_main(argv=None):
 
 
 tune_main = _later("ho-fl-sat-tune", "P-S4")
-topology_main = _later("ho-fl-sat-topology", "P-S7")
+def topology_main(argv=None):
+    """E4: replica drift, flooding time and traffic per satellite for S1 and S2 (``ho_fl.sat.topology``)."""
+    from .topology import main
+
+    return main(argv)
 figures_main = _later("ho-fl-sat-figures", "P-S7")
 
 COMMANDS = {"trace": "trace_main", "train": "train_main", "tune": "tune_main", "topology": "topology_main",

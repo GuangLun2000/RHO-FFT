@@ -118,7 +118,8 @@ def progress(local):
         accuracy = ((summary or {}).get("last_evaluation") or {}).get("accuracy")
         rows.append({"label": label, "task": item["task"], "state": state, "round": done_rounds, "rounds": rounds,
                      "accuracy": accuracy, "finished_at": (finished or {}).get("finished_at"), "wall_s": (finished or {}).get("wall_s"),
-                     "gpu": ((record.get("running") or {}).get(label) or {}).get("gpu")})
+                     "gpu": ((record.get("running") or {}).get(label) or {}).get("gpu"),
+                     "node": ((record.get("running") or {}).get(label) or {}).get("node", 0)})
     return record, rows, (work_done / work_total if work_total else 0.0)
 
 
@@ -150,13 +151,14 @@ def screen(args, record, rows, fraction, job):
     by_gpu = {}
     for row in rows:
         if row["state"] == "RUNNING" and row["gpu"] is not None:
-            by_gpu.setdefault(row["gpu"], []).append(row)
+            by_gpu.setdefault((row.get("node") or 0, row["gpu"]), []).append(row)
     if by_gpu:
+        nodes = len({node for node, _ in by_gpu})
         lines.append("")
         lines.append("每张卡正在跑的（运行 · 已完成轮数/总轮数）：")
-        for gpu in sorted(by_gpu):
-            parts = [f"{row['label']} {row['round']}/{row['rounds']}" for row in sorted(by_gpu[gpu], key=lambda row: row["label"])]
-            lines.append(f"  GPU {gpu}: " + " | ".join(parts))
+        for node, gpu in sorted(by_gpu):
+            parts = [f"{row['label']} {row['round']}/{row['rounds']}" for row in sorted(by_gpu[node, gpu], key=lambda row: row["label"])]
+            lines.append(f"  {'节点 ' + str(node) + ' ' if nodes > 1 else ''}GPU {gpu}: " + " | ".join(parts))
     ended = sorted((row for row in rows if row["finished_at"] and row["state"] in ("COMPLETED", "DIVERGED")), key=lambda row: row["finished_at"])[-args.last:]
     if ended:
         lines.append("")

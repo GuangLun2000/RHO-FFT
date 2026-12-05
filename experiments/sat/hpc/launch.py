@@ -350,7 +350,7 @@ def launch(args, session):
                 worker["busy"], worker["since"] = run.label, time.perf_counter()
                 running[run.label] = slot
                 worker["inbox"].put((run.label, argvs[run.label], str(root / "runs" / run.label), str(root / "logs" / f"{run.label}.log")))
-                record["running"][run.label] = {"gpu": slots[slot], "worker": slot, "started_at": stamp()}
+                record["running"][run.label] = {"gpu": slots[slot], "worker": slot, "started_at": stamp(), "node": shard[0] if shard else 0}
                 save()
                 say(f"START {run.label} on GPU {slots[slot]} (worker {slot}): {run.describe()}")
         try:
