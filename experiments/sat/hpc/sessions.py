@@ -1897,8 +1897,38 @@ def hpc43(steps):
     return Session("hpc43", "方法各部分的消融：三个任务、平均模型", tuple(runs), (), (), notes)
 
 
+# --- hpc44: the main comparison on five seeds never used before (2026-12-05) -------------------------------------------
+FRESH_SEEDS = (47, 48, 49, 50, 51)
+
+
+def hpc44(steps):
+    """The main comparison again on seeds 47 to 51, which no decision of the night looked at: the rule, the steps, the
+    served model and the head rule were chosen while reading seeds 42 to 46. The five methods through the served
+    average, the usual data of the three tasks (RESISC45 with the head rule), at the steps of the main comparison.
+    Prediction, written before the runs: our method ahead of hybrid by node, the static version and the backbone on
+    every task, by margins like those of seeds 42 to 46 (RESISC45 +4.0, +0.8, +10.8; EuroSAT +1.9, +0.4, +1.0; HumAID
+    +1.6, +2.2, +2.8, served). New seeds draw new partitions, whose hashes expected.json does not hold.
+    ``steps``: the five roots' (``report.steps_of_five``)."""
+    configs = ("all_avg", "per_node_all_avg", "static_all_avg", "backbone_avg", "ideal_avg")
+    keys = {(task, config): (task, SERVED_OF[config] + ("+hr" if task == "t3" else "")) for task in ("t3", "t2", "t1") for config in configs}
+    missing = sorted({key for key in keys.values() if key not in steps})
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give the roots of hpc2, hpc4, hpc26, hpc28 and hpc32")
+    runs = []
+    for task in ("t3", "t2", "t1"):
+        for config in configs:
+            for seed in FRESH_SEEDS:
+                runs.append(Run(run_label(task, config, head_rows=task == "t3", seed=seed), task, config, seed=seed, eval_split="test",
+                                head_rows=task == "t3", server_lr=steps[keys[task, config]]))
+    notes = ("测试集，24 个仿真小时；种子 47 到 51（今晚所有的决定都是看种子 42 到 46 做的，这五个种子没有用过）。",
+             "五个方法，读平均模型（同时记录复本），三个任务的常规数据（RESISC45 加分类头平均），步长和主表一样。",
+             "事先写下的预测：我们的方法在每个任务上领先按节点混合、静态分界、只让强星训练，幅度和种子 42 到 46 相近"
+             "（平均模型：RESISC45 +4.0、+0.8、+10.8；EuroSAT +1.9、+0.4、+1.0；HumAID +1.6、+2.2、+2.8）。")
+    return Session("hpc44", "主表换五个没用过的种子（47 到 51）", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
-            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43}
+            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44}
