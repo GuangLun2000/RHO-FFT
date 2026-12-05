@@ -218,7 +218,10 @@ def build_session(name, tuned_from=None):
         return S.hpc50(R.steps_from(tuned_from, grids), top)
     if name == "hpc56":
         if not tuned_from or "+" in str(tuned_from):
-            raise SystemExit("hpc56 reads the grids of hpc2, hpc4, hpc26, hpc28 and hpc32: give --tuned-from <runs root>")
+            raise SystemExit("hpc56 reads the grids of hpc2, hpc4, hpc26, hpc28 and hpc32: give --tuned-from <runs root>, or a JSON "
+                             "file of their selections ({\"task|config\": step}; reading the grids on the project storage takes minutes)")
+        if str(tuned_from).endswith(".json"):
+            return S.hpc56({tuple(key.split("|")): value for key, value in json.loads(Path(tuned_from).read_text()).items()})
         root = Path(tuned_from)
         return S.hpc56(R.steps_of_five([str(root / name) for name in ("hpc2", "hpc4", "hpc26", "hpc28", "hpc32")]))
     if name == "hpc55":
