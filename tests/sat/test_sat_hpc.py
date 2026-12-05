@@ -54,9 +54,11 @@ def fake_steps5():
                                                          ("t3", "ground_shrink+hr"): 10.0, ("t3", "ground_shrink+hr+3gs"): 30.0}),
                                      S.hpc26(), S.hpc27({**{(task, "revised_all"): 30.0 for task in ("t1", "t2", "t3")}, ("t3", "revised_all+hr"): 100.0,
                                                          ("t3", "ground_line+hr"): 30.0, ("t3", "ground_line+hr+3gs"): 30.0}), S.hpc28(),
-                                     S.hpc29({(tuning.task, tuning.config): 30.0 for tuning in S.hpc28().tunings})],
+                                     S.hpc29({(tuning.task, tuning.config): 30.0 for tuning in S.hpc28().tunings}),
+                                     S.hpc30({(task, config + rows): 30.0 for task in ("t1", "t2", "t3") for rows in ("", "+hr")
+                                              for config in ("ideal", "backbone", "per_node", "revised", "revised_all")})],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
-                              "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29"])
+                              "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -336,6 +338,9 @@ def test_shard_records_are_merged(tmp_path):
     merged = R.launch_record(tmp_path)
     assert merged["gpus"] == 16 and merged["started_at"].startswith("2026-12-05T01:00") and merged["finished_at"] is None
     assert set(merged["runs"]) == {"a", "b"} and len(merged["plan"]) == 2 and len(merged["workers"]) == 2
+    (tmp_path / "session.1of2.json").unlink()   # the second shard's node is still starting: the session has not ended
+    alone = R.launch_record(tmp_path)
+    assert alone["finished_at"] is None and alone["wall_s"] is None and set(alone["runs"]) == {"a"} and alone["gpus"] == 8
 
 
 def test_shards_split_the_runs_by_expected_work():

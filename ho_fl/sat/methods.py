@@ -109,6 +109,13 @@ Variant added on 2026-12-05, from the step grids of hpc2 and hpc4 (colab_results
                 the lower blocks precedes every collapse found so far. Each sender adds one squared norm per tensor
                 to its update (summed along the same path as the update; not counted in the bytes).
     no_z        the forward-only satellites do not take part at all (brief: m7_no_z).
+    orbit_avg   evaluations also read the model a satellite would serve: every replica averaged over about one orbital
+                period (an exponential moving average whose time constant is the period, ``engine.Averages``).
+                Training never reads it, so a run with it trains exactly as the run without it. Why (hpc6, hpc10,
+                hpc25): with uneven data within the planes, curves of every federated method swing by 9 points
+                (EuroSAT) to 22 points (HumAID) over the last six evaluations while the centralised ideal swings by
+                1 to 13, so a single last evaluation decides a comparison by when it falls. Who takes part follows the
+                orbit, and so does the swing; an average over a period should not.
     hmore       the memory of a hybrid satellite, one ladder step more (hmore: idle cut 0, imaging cut 3 of 12 ViT
     hless       blocks) or less (hless: 6 and 9; hless2: 9 and 12): how much the depth a hybrid satellite can
     hless2      backpropagate through is worth. A sensitivity study of the hardware assumption, not a method.
@@ -147,6 +154,7 @@ class Method:
     restart: bool = False     # with a search and a fixed coefficient: none of the previous step when the probes say uphill
     trend: float = 0.0        # with a search: probe and extend along an average of past steps, keeping this share of it each round
     back: bool = False        # with a search: probe one previous step behind, at and ahead of the model; the extension may undo a step
+    served_average: bool = False   # evaluations also read every replica averaged over one orbital period (variant "orbit_avg")
 
     @property
     def upstream_rule(self):
@@ -192,6 +200,7 @@ VARIANTS = {
     "trend": {"trend": 0.9},
     "back": {"back": True},
     "fo_shrink": {"fo_average": "shrunk"},
+    "orbit_avg": {"served_average": True},
 }
 # Variants that cannot be combined: two searches, two fixed coefficients, and a fixed coefficient on a search whose
 # extension is switched off (``zo_zeroed`` with a search leaves the extension out; which of the two would hold?).

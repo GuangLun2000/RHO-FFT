@@ -16,7 +16,7 @@ from ho_fl.sat.cli import main as cli_main
 from ho_fl.sat.client import train_participation
 from ho_fl.sat.config import SatConfig
 from ho_fl.sat.energy import Batteries
-from ho_fl.sat.engine import run
+from ho_fl.sat.engine import AVERAGED, Averages, run
 from ho_fl.sat.links import LinkBudget
 from ho_fl.sat.methods import METHODS, resolve
 from ho_fl.sat.network import timeline
@@ -684,7 +684,8 @@ VARIANT_RUNS_NEW = {"m7 line_b": ("m7", "fo_mean,line_b"), "m7 line mom90": ("m7
                     "m2 mom90": ("m2", "mom90"), "m7 line head_rows": ("m7", "fo_mean,line,head_rows"),
                     "m0 zonly head_rows": ("m0", "zonly,head_rows"), "m7 line mom90 restart": ("m7", "fo_mean,line,mom90,restart"),
                     "m7 line trend": ("m7", "fo_mean,line,trend"), "m7 line back": ("m7", "fo_mean,line,back"),
-                    "m7 line shrink": ("m7", "fo_shrink,line"), "m7 line all": ("m7", "line")}
+                    "m7 line shrink": ("m7", "fo_shrink,line"), "m7 line all": ("m7", "line"),
+                    "m7 line avg": ("m7", "fo_mean,line,orbit_avg")}
 
 
 @pytest.fixture(scope="module")
@@ -751,6 +752,21 @@ def test_new_variants_keep_the_runs_paired_and_do_what_they_say(runs, variant_ru
                | {variant_runs["m7 line"][1]["final_parameter_sha256"]["0"]}) == 3
     config = read_json(Path(new_variant_runs["m7 line all"][0].output) / "config.json")
     assert config["method_switches"]["fo_average"] == "all" and config["method_switches"]["zo_search"]
+    # The served average trains exactly as the run without it and is evaluated next to it: equal at the start (the
+    # average starts at the initial model), apart after rounds, and in the summary.
+    averaged_cfg, averaged = new_variant_runs["m7 line avg"]
+    assert averaged["final_parameter_sha256"] == variant_runs["m7 line"][1]["final_parameter_sha256"]
+    assert [row["task_loss"] for row in rounds["m7 line avg"]] == [row["task_loss"] for row in measured]
+    evaluations = read_jsonl(Path(averaged_cfg.output) / "eval.jsonl")
+    plain = read_jsonl(Path(variant_runs["m7 line"][0].output) / "eval.jsonl")
+    assert [row["accuracy"] for row in evaluations] == [row["accuracy"] for row in plain]
+    assert evaluations[0]["averaged_accuracy"] == evaluations[0]["accuracy"] and evaluations[0]["averaged_loss"] == evaluations[0]["loss"]
+    assert any(row["averaged_loss"] != row["loss"] for row in evaluations[1:])
+    assert all("averaged_accuracy" in group for row in evaluations for group in row["groups"])
+    assert all("averaged_accuracy" not in row for row in plain)
+    assert set(AVERAGED) <= set(averaged["last_evaluation"]) and "averaged_accuracy" not in variant_runs["m7 line"][1]["last_evaluation"]
+    config = read_json(Path(averaged_cfg.output) / "config.json")
+    assert config["method_switches"]["served_average"] and "orbital period" in config["aggregation"]
     # Momentum on the backbone-only method: the first two rounds are the plain method's, later ones are not.
     plain = read_jsonl(Path(runs["m2"][0].output) / "rounds.jsonl")
     assert [row["task_loss"] for row in rounds["m2 mom90"][:2]] == [row["task_loss"] for row in plain[:2]]
@@ -916,3 +932,22 @@ def test_hybrid_memory_and_within_plane_heterogeneity_are_knobs(make):
     default, base, _ = ledger_of(method="m7", variant="fo_mean,line")
     assert cfg.manifest_path.name.endswith("-sa0.1-s42.json") and summary["partition_sha256"] != base["partition_sha256"]
     assert read_json(cfg.manifest_path)["parameters"]["satellite_alpha"] == 0.1
+
+
+def test_the_served_average_follows_splits_and_merges_of_the_replicas():
+    """A split-off group starts from the average of its group; the average moves by (1 - keep) of the distance."""
+    from ho_fl.sat.aggregate import Groups
+    groups = Groups({"w": torch.zeros(2)}, 4)
+    averages = Averages(groups, 0.5)
+    groups.place(0, {"w": torch.ones(2)})
+    averages.update(groups)
+    assert torch.equal(averages.state(0)["w"], torch.full((2,), 0.5))
+    first, second = groups.split(0, [[0, 1], [2, 3]])
+    groups.place(second, {"w": torch.full((2,), 3.0)})
+    averages.update(groups)
+    assert torch.equal(averages.state(first)["w"], torch.full((2,), 0.75))   # 0.5 * 0.5 + 0.5 * 1
+    assert torch.equal(averages.state(second)["w"], torch.full((2,), 1.75))  # 0.5 * 0.5 + 0.5 * 3
+    groups.place(second, {"w": torch.ones(2)})
+    groups.merge_identical()
+    averages.update(groups)
+    assert list(averages.states) == [first] and torch.equal(averages.state(first)["w"], torch.full((2,), 0.875))

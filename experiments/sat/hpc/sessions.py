@@ -69,7 +69,15 @@ CONFIGS = {
     "per_node_all": ("m5", "line", "按节点混合，一阶部分除以全部参与者，加步长搜索"),
     "static_shrink": ("m6", "fo_shrink,line", "静态分界，一阶平均按测出的噪声收缩，加步长搜索"),
     "static_all": ("m6", "line", "静态分界，一阶部分除以全部参与者，加步长搜索"),
+    # 2026-12-05 (hpc30): the same methods, also evaluated through the model a satellite serves, every replica
+    # averaged over one orbital period (variant orbit_avg; training is unchanged, so each run trains as its twin).
+    "ideal_avg": ("m0", "orbit_avg", "理想中心化（也评估一个轨道周期的平均模型）"),
+    "backbone_avg": ("m2", "orbit_avg", "只让强星训练（也评估一个轨道周期的平均模型）"),
+    "per_node_avg": ("m5", "fo_mean,line,orbit_avg", "按节点混合，用修订后的聚合和步长搜索（也评估一个轨道周期的平均模型）"),
+    "revised_avg": ("m7", "fo_mean,line,orbit_avg", "修订后的方法（也评估一个轨道周期的平均模型）"),
+    "all_avg": ("m7", "line,orbit_avg", "修订后的方法，一阶部分除以全部参与者（也评估一个轨道周期的平均模型）"),
 }
+AVERAGED_OF = {"ideal_avg": "ideal", "backbone_avg": "backbone", "per_node_avg": "per_node", "revised_avg": "revised", "all_avg": "revised_all"}
 GROUND_THREE = ["cambridge", "punta_arenas", "hartebeesthoek"]   # the three stations of config.GROUND_STATIONS
 
 # The method study of 2026-11-26 (Colab) and 2026-12-04 (Zenith, job 42521190): its run directories under
@@ -1289,7 +1297,45 @@ def hpc29(steps):
     return Session("hpc29", "两种新一阶规则下的按节点混合和静态分界：测试集", tuple(runs), (), (), notes)
 
 
+# --- hpc30: the served model, every replica averaged over one orbital period (2026-12-05) ----------------------------------
+
+
+def hpc30(steps):
+    """Whether the model a satellite serves should be the replica averaged over one orbital period (variant
+    ``orbit_avg``): with uneven data within the planes the curves of the federated methods swing by 9 (EuroSAT) to
+    22 points (HumAID) over the last six evaluations, the ideal's by 1 to 13, and a single last evaluation decides a
+    comparison by when it falls. Every run evaluates both models, so the raw numbers also repeat earlier runs (same
+    seeds, same steps). EuroSAT with within-plane spreads 0.1 and 0.5, HumAID with 0.1, RESISC45 with the head rule
+    and 0.1, and the three usual settings; the ideal, the backbone, hybrid by node (vision), the revised method with
+    the mean over the senders and with HO-FL's rule; seeds 42 to 44. ``steps``: hpc2's, hpc4's and hpc26's."""
+    def step(task, config, head_rows):
+        key = AVERAGED_OF[config] + ("+hr" if head_rows else "")
+        return steps[task, key]
+
+    needed = [(task, AVERAGED_OF[config] + ("+hr" if task == "t3" else "")) for config in AVERAGED_OF for task in ("t1", "t2", "t3")
+              if not (config == "per_node_avg" and task == "t1")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc2's, hpc4's and hpc26's roots")
+    runs = []
+    for task, alphas in (("t2", (None, 0.1, 0.5)), ("t1", (None, 0.1)), ("t3", (None, 0.1))):
+        rows = task == "t3"
+        for alpha in alphas:
+            for config in AVERAGED_OF:
+                if config == "per_node_avg" and task == "t1":
+                    continue
+                for seed in SEEDS[:3]:
+                    label = run_label(task, config, head_rows=rows, seed=seed) + (f"-sa{alpha:g}" if alpha is not None else "")
+                    runs.append(Run(label, task, config, seed=seed, eval_split="test", head_rows=rows, satellite_alpha=alpha,
+                                    server_lr=step(task, config, rows)))
+    notes = ("测试集，24 个仿真小时，种子 42 到 44；每次运行同时评估复本本身和它在一个轨道周期（约 95 分钟）上的平均（时间常数为一个周期的指数平均），"
+             "训练和不加平均时完全一样，所以复本本身的数字也是对以前同样运行的复现。",
+             "EuroSAT 面内数据差异 α=0.1、0.5，HumAID α=0.1，RESISC45（分类头平均）α=0.1，以及三个常规设置；理想中心化、只让强星训练、按节点混合（视觉任务）、"
+             "修订后的方法（按发来者平均、HO-FL 的规则两种）。步长各用原来选出的（hpc2、hpc4、hpc26）。")
+    return Session("hpc30", "卫星提供的模型：一个轨道周期的平均", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
-            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29}
+            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30}

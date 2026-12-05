@@ -18,7 +18,8 @@ Files written to the run directory:
                    and how far the first-order sum turned since the previous round (``fo_cos_prev``); ``search``
                    holds what the step-length search of a variant with it found (``aggregate.advance``)
     ledger.jsonl   one row per participation
-    eval.jsonl     one row per evaluation
+    eval.jsonl     one row per evaluation; with the variant ``orbit_avg`` also the ``averaged_*`` metrics of the model
+                   a satellite would serve, the replicas averaged over about one orbital period (``Averages``)
     summary.json   final metrics and the status: COMPLETED, or DIVERGED when values stopped being finite
     status.json    RUNNING / COMPLETED / DIVERGED / FAILED, as for upstream runs (the run harness reads it)
 
@@ -90,9 +91,41 @@ def _all_finite(tensors):
     return bool(torch.stack(flags).all().item()) if flags else True
 
 
-def evaluate(b, groups, initial, rounds_done, cfg, final=False):
+class Averages:
+    """The model a satellite serves between updates (variant ``orbit_avg``): every replica group's state averaged
+    over about one orbital period, as an exponential moving average whose time constant is the period. Who takes
+    part follows the orbit, so a replica that each round moves towards the data of the planes that just took part
+    swings with the orbit; its average over a period does not. Training never reads it; evaluations read it next to
+    the replica itself. A group that splits off starts from the average of the group its planes were in; a group
+    merged into another is dropped."""
+
+    def __init__(self, groups, keep):
+        self.keep = keep   # share of the old average kept each round
+        self.states = {group: {name: tensor.detach().float().clone() for name, tensor in groups.state(group).items()} for group in groups.ids}
+        self.group_of = list(groups.group_of)
+
+    @torch.no_grad()
+    def update(self, groups):
+        states = {}
+        for group in groups.ids:   # first who starts from what, then the update (a split-off copy takes the old average)
+            source = group if group in self.states else self.group_of[groups.members(group)[0]]
+            states[group] = self.states[source] if source == group else {name: tensor.clone() for name, tensor in self.states[source].items()}
+        for group, average in states.items():
+            for name, tensor in groups.state(group).items():
+                average[name].mul_(self.keep).add_(tensor.float(), alpha=1.0 - self.keep)
+        self.states, self.group_of = states, list(groups.group_of)
+
+    def state(self, group):
+        return self.states[group]
+
+
+AVERAGED = ("averaged_accuracy", "averaged_macro_f1", "averaged_loss")
+
+
+def evaluate(b, groups, initial, rounds_done, cfg, final=False, averages=None):
     """One evaluation row: every replica group on the evaluation set, their plane-weighted mean and how far the
-    replicas are apart. The last evaluation of a test run uses the whole split (HumAID curves use a subset)."""
+    replicas are apart. The last evaluation of a test run uses the whole split (HumAID curves use a subset). With
+    ``averages`` (variant ``orbit_avg``) every group's served average is evaluated on the same examples too."""
     indices = b.final_indices if final else b.curve_indices
     started, rows = time.perf_counter(), []
     for group in groups.ids:
@@ -103,13 +136,18 @@ def evaluate(b, groups, initial, rounds_done, cfg, final=False):
         if b.held_out_indices:
             held = b.evaluate(b.eval_split, b.held_out_indices)
             row.update(held_out_accuracy=held["accuracy"], held_out_macro_f1=held["macro_f1"], held_out_count=held["count"])
+        if averages is not None:
+            restore(b.params, averages.state(group))
+            served = b.evaluate(b.eval_split, indices)
+            row.update(zip(AVERAGED, (served["accuracy"], served["macro_f1"], served["loss"])))
         rows.append(row)
     weight = {row["group"]: len(row["planes"]) / groups.planes for row in rows}
     result = {"round": rounds_done, "sim_hours": rounds_done * cfg.round_s / 3600, "split": b.eval_split,
               "scope": "whole split" if indices is None else f"fixed subset of {len(indices)}", "final": final,
               "count": metrics["count"], "groups": rows, "replica_groups": len(rows),
               "replica_difference": replica_difference(groups, initial), "wall_s": None}
-    for key in ("accuracy", "macro_f1", "loss") + (("held_out_accuracy", "held_out_macro_f1") if b.held_out_indices else ()):
+    for key in ("accuracy", "macro_f1", "loss") + (("held_out_accuracy", "held_out_macro_f1") if b.held_out_indices else ()) + \
+            (AVERAGED if averages is not None else ()):
         result[key] = sum(weight[row["group"]] * row[key] for row in rows)
     result["wall_s"] = time.perf_counter() - started
     return result
@@ -138,6 +176,8 @@ def run(cfg):
         groups = Groups(initial, roles.planes)
         if method.exchange == "neighbour":   # every plane keeps a replica of its own (m3)
             groups.split(0, [[plane] for plane in range(roles.planes)])
+        # The served model of the variant orbit_avg: an average whose time constant is one orbital period.
+        averages = Averages(groups, math.exp(-cfg.round_s / trace.meta["period_s"])) if method.served_average else None
         cuda = torch.device(cfg.device).type == "cuda"
         config = {**cfg.to_dict(), "rounds": cfg.rounds, "method_label": method.label, "method_switches": asdict(method),
                   "task_model": b.task.model, "task_dataset": b.task.dataset, "depth": b.task.depth, "cuts": b.cuts,
@@ -158,7 +198,9 @@ def run(cfg):
                                  + (f"; a fixed {method.momentum:g} of the previous step added every round"
                                     + (" in place of the measured extension (the probes are still taken)" if method.zo_search else "")
                                     if method.momentum else "")
-                                 + ("; every row of the head divided by the participants that saw its class" if method.head_rows else ""),
+                                 + ("; every row of the head divided by the participants that saw its class" if method.head_rows else "")
+                                 + ("; evaluations also read the served model, every replica averaged over one orbital period "
+                                    "(training never reads it)" if method.served_average else ""),
                   "direction_seed_scheme": "stable_seed(seed, model, round, sid, 'zo_master')",
                   "lottery_seed_scheme": "stable_seed(seed, 'sat-lottery', round, sid) / 2**32",
                   "torch_version": torch.__version__, "cuda_version": torch.version.cuda,
@@ -171,9 +213,10 @@ def run(cfg):
             indices = b.final_indices if final else b.curve_indices
             print(f"EVALUATING at round {rounds_done}/{cfg.rounds}: {b.split_size(b.eval_split) if indices is None else len(indices)} examples of the "
                   f"{b.eval_split} split, {len(groups.ids)} replica group(s)", flush=True)
-            row = evaluate(b, groups, initial, rounds_done, cfg, final)
+            row = evaluate(b, groups, initial, rounds_done, cfg, final, averages)
             append_jsonl(out / "eval.jsonl", row)
             extra = f" | held-out accuracy {100 * row['held_out_accuracy']:.2f}%" if "held_out_accuracy" in row else ""
+            extra += f" | served average {100 * row['averaged_accuracy']:.2f}%" if "averaged_accuracy" in row else ""
             print(f"EVAL {row['sim_hours']:5.1f} h (round {rounds_done}/{cfg.rounds}) | {row['split']} accuracy {100 * row['accuracy']:.2f}% | "
                   f"macro-F1 {row['macro_f1']:.4f} | loss {row['loss']:.4f}{extra} | {row['replica_groups']} replica group(s) | "
                   f"{row['scope']} | {row['wall_s']:.1f} s", flush=True)
@@ -255,6 +298,8 @@ def run(cfg):
             if not _all_finite(tensor for group in groups.ids for tensor in groups.state(group).values()):
                 diverged = r
                 break
+            if averages is not None:
+                averages.update(groups)
             aggregated = _clock(cuda)
             # Energy: what the participants computed and what every satellite sent; then the batteries.
             compute = np.zeros(roles.count)
@@ -358,8 +403,10 @@ def run(cfg):
         summary = {
             "status": outcome, "task": cfg.task, "method": cfg.method, "method_label": method.label, "variant": cfg.variant,
             "seed": cfg.seed, "hours": cfg.hours, "rounds": cfg.rounds, "server_lr": cfg.server_lr, "eval_split": b.eval_split,
-            "last_evaluation": {key: last[key] for key in ("round", "sim_hours", "accuracy", "macro_f1", "loss", "scope", "replica_groups", "replica_difference")},
-            "final_evaluation": None if final is None else {key: final[key] for key in ("accuracy", "macro_f1", "loss", "scope", "count")},
+            "last_evaluation": {key: last[key] for key in ("round", "sim_hours", "accuracy", "macro_f1", "loss", "scope", "replica_groups", "replica_difference")
+                                + (AVERAGED if averages is not None else ())},
+            "final_evaluation": None if final is None else {key: final[key] for key in ("accuracy", "macro_f1", "loss", "scope", "count")
+                                                            + (AVERAGED if averages is not None else ())},
             "held_out": {key: last[key] for key in ("held_out_accuracy", "held_out_macro_f1")} if "held_out_accuracy" in last else None,
             "train_loss_first_rounds": float(np.mean(total_loss[:max(1, len(total_loss) // 10)])) if total_loss else None,
             "train_loss_last_rounds": float(np.mean(total_loss[-max(1, len(total_loss) // 10):])) if total_loss else None,

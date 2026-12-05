@@ -169,10 +169,13 @@ def previous_runs(session, root, previous_root):
 def launch_record(root):
     """The launch record of a session: ``session.json``, or the records of its shards (``session.<i>of<n>.json``)
     merged: the union of their runs, the GPUs of all shards, the earliest start and, once every shard has
-    ended, the latest end."""
-    records = [read_json(path) for path in sorted(Path(root).glob("session*.json"))]
+    ended, the latest end. A shard whose record is not there yet (its node still starting) counts as not ended: the
+    names say how many shards there are."""
+    paths = sorted(Path(root).glob("session*.json"))
+    expected = max((int(path.name.rsplit("of", 1)[1].split(".")[0]) for path in paths if "of" in path.name), default=1)
+    records = [read_json(path) for path in paths]
     records = [record for record in records if record]
-    if len(records) <= 1:
+    if len(records) <= 1 and expected <= 1:
         return records[0] if records else {}
     merged = {key: records[0].get(key) for key in ("session", "title", "commit", "per_gpu", "device", "environment")}
     merged["gpus"] = sum(record.get("gpus") or 0 for record in records)
@@ -187,9 +190,10 @@ def launch_record(root):
     starts = [record["started_at"] for record in records if record.get("started_at")]
     merged["started_at"] = min(starts) if starts else None
     ends = [record.get("finished_at") for record in records]
-    merged["finished_at"] = max(ends) if all(ends) else None
+    complete = all(ends) and len(records) >= expected
+    merged["finished_at"] = max(ends) if complete else None
     walls = [record.get("wall_s") for record in records if record.get("wall_s")]
-    merged["wall_s"] = max(walls) if walls and all(ends) else None
+    merged["wall_s"] = max(walls) if walls and complete else None
     merged["gpu_hours"] = sum((record.get("wall_s") or 0) / 3600 * (record.get("gpus") or 0) for record in records)
     return merged
 
@@ -505,6 +509,9 @@ def main(argv=None):
         session = S.hpc27(steps_from(args.tuned_from, S.hpc26()))
     elif args.session == "hpc29":
         session = S.hpc29(steps_from(args.tuned_from, S.hpc28()))
+    elif args.session == "hpc30":
+        first, second, third = str(args.tuned_from).split("+")
+        session = S.hpc30({**steps_from(first, S.hpc2()), **steps_from(second, S.hpc4()), **steps_from(third, S.hpc26())})
     elif args.session == "hpc23":
         first, second = str(args.tuned_from).split("+")
         session = S.hpc23({**steps_from(first, S.hpc4()), **steps_from(second, S.hpc13())})
