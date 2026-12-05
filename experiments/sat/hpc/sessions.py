@@ -143,6 +143,8 @@ class Run:
     local_steps: int = None       # local steps per participation (SatConfig.E); None keeps 5
     warmup_h: float = None        # the server step reached linearly over this many simulated hours; None keeps it constant
     chip_speed: float = None      # the GPU and inference-chip satellites compute this many times faster; None keeps config.CLASS_SPECS
+    rf_gain: float = None         # antenna gain of the radios between satellites, dBi at each end; None keeps SatConfig's 20
+    solar: float = None           # the solar input of every satellite multiplied by this; None keeps config.CLASS_SPECS
 
     @property
     def method(self):
@@ -175,6 +177,10 @@ class Run:
             values["served_warm"] = True
         if self.warmup_h is not None:
             values["server_warmup_h"] = self.warmup_h
+        if self.rf_gain is not None:
+            values["rf_gain_dbi"] = self.rf_gain
+        if self.solar is not None:
+            values["solar_scale"] = self.solar
         if self.chip_speed is not None:
             values["slowdown"] = {kind: slow / (1.0 if kind == "B" else self.chip_speed) for kind, slow in DEFAULT_SLOWDOWN.items()}
         if self.q is not None:
@@ -217,6 +223,10 @@ class Run:
             extra.insert(0, f"服务器步长在头 {self.warmup_h:g} 个仿真小时里线性升到设定值")
         if self.chip_speed is not None:
             extra.insert(0, f"GPU 卫星和推理芯片卫星的算力是原来的 {self.chip_speed:g} 倍（强星不变）")
+        if self.rf_gain is not None:
+            extra.insert(0, f"星间无线电天线增益每端 {self.rf_gain:g} dBi（原来 20）")
+        if self.solar is not None:
+            extra.insert(0, f"太阳能输入是原来的 {self.solar:g} 倍")
         return f"{data} · {config_text(self.config, self.gs3)} · " + "，".join(extra)
 
     def resources(self):
@@ -250,7 +260,9 @@ class Run:
                   + (f"+{self.scenario}" if self.scenario is not None else "")
                   + (f"+e{self.local_steps}" if self.local_steps is not None else "")
                   + (f"+wu{self.warmup_h:g}" if self.warmup_h is not None else "")
-                  + (f"+chip{self.chip_speed:g}" if self.chip_speed is not None else ""))
+                  + (f"+chip{self.chip_speed:g}" if self.chip_speed is not None else "")
+                  + (f"+rf{self.rf_gain:g}" if self.rf_gain is not None else "")
+                  + (f"+solar{self.solar:g}" if self.solar is not None else ""))
         return (self.task, config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
@@ -305,7 +317,7 @@ def tag(task, zonly=False):
 
 
 def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, seed=None, pi_b=None, prefix="", gs3=False, q=None, size=None,
-              local_steps=None, warmup_h=None, chip=None):
+              local_steps=None, warmup_h=None, chip=None, rf=None, solar=None):
     parts = [prefix + tag(task, zonly), config + ("-3gs" if gs3 else "")]
     if head_rows:
         parts.append("hr")
@@ -319,6 +331,10 @@ def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, see
         parts.append(f"wu{warmup_h:g}")
     if chip is not None:   # GPU and inference-chip satellites this many times faster
         parts.append(f"chip{chip:g}")
+    if rf is not None:   # antenna gain of the radios between satellites, dBi
+        parts.append(f"rf{rf:g}")
+    if solar is not None:   # solar input scaled
+        parts.append(f"solar{solar:g}")
     if pi_b is not None:
         parts.append(f"pib{pi_b:g}")
     if server_lr is not None:
@@ -2840,6 +2856,61 @@ def hpc72(steps):
              "和主实验里同一配置的运行（算力 1 倍）按种子配对。只让强星训练和理想中心化不受这两类芯片影响，不用重跑。")
     return Session("hpc72", "星上算力变快或变慢", tuple(runs), (), (), notes)
 
+
+# --- hpc73 and hpc74: weaker radios between satellites, less solar power (2026-12-05, evening, exploratory) ---------------
+RADIO_GAINS = (15.0, 12.0, 10.0)   # dBi at each end (20 by default): about 2.7, 0.7 and 0.28 Mbit/s between in-plane neighbours
+# The configurations whose updates travel over the radios of a plane: the strong satellites alone send from the plane's
+# root over the laser ring (no radio hop) and the ideal exchanges nothing, so neither depends on the radios.
+RADIO_CONFIGS = (("revised_all", "all_avg"), ("per_node_all", "per_node_all_avg"), ("static_all", "static_all_avg"),
+                 ("ground_line", "ground_line_avg"))
+SOLAR_SCALES, SOLAR_TASKS = (0.5,), ("t3", "t2")   # half the solar input: the GPU and inference-chip satellites run short by the afternoon
+
+
+def hpc73(steps):
+    """Weaker radios between the satellites of a plane (exploratory): the antenna gain of the inter-satellite radio at
+    15, 12 and 10 dBi at each end instead of 20, which puts the rate between in-plane neighbours at about 2.7, 0.7 and
+    0.28 Mbit/s instead of 20. A first-order update of the whole trainable state (1.2 MB on the vision tasks, 4.4 MB on
+    HumAID) then takes seconds to minutes per hop, while the forward-only satellites send a few numbers; the
+    orbit-aware cut moves up when a first-order update would miss the deadline. Our method, hybrid by node and the
+    static version under HO-FL's rule with the search, and HO-FL on a ground server with our search (its satellites
+    reach the station through the radios of their plane), all with the served average, at the steps of the main
+    comparison (``steps``: ``{(task, model_key(config, rows)): step}``; no re-selection); RESISC45 with the head rule,
+    EuroSAT, HumAID; test, a day, seeds 42 to 46, paired with the main comparison's runs (20 dBi). The strong
+    satellites alone send from the plane's root over the laser ring and do not depend on the radios."""
+    keys = [(task, model_key(tuned, task == "t3")) for task in CHIP_TASKS for tuned, _ in RADIO_CONFIGS]
+    missing = sorted(key for key in keys if key not in steps)
+    if missing:
+        raise KeyError(f"no server step for {missing}: give the main comparison's steps")
+    runs = [Run(run_label(task, config, head_rows=task == "t3", seed=seed, rf=gain), task, config, seed=seed, eval_split="test",
+                head_rows=task == "t3", server_lr=steps[task, model_key(tuned, task == "t3")], rf_gain=gain)
+            for task in CHIP_TASKS for tuned, config in RADIO_CONFIGS for gain in RADIO_GAINS for seed in SEEDS]
+    notes = ("探索：同一轨道面内卫星之间的无线电变弱。天线增益每端从 20 dBi 降到 15、12、10 dBi，相邻卫星之间的速率从约 20 Mbit/s 降到约 2.7、0.7、0.28 Mbit/s；"
+             "面间的激光链路不变。一阶更新（视觉任务 1.2 MB，HumAID 4.4 MB）每跳要几秒到几分钟，推理芯片卫星只发几个数；一阶更新赶不上截止时间时，按轨道调整的分界会往上移。",
+             "我们的方法、按节点混合、静态版（HO-FL 的一阶规则和步长搜索）、地面服务器版 HO-FL 加我们的步长搜索（卫星经面内无线电接力到能看到地面站的卫星），"
+             "都评估一个轨道周期的平均模型；用主实验选出的步长（不重选）；RESISC45（分类头平均）、EuroSAT、HumAID；测试集，24 个仿真小时，种子 42 到 46，"
+             "和主实验（20 dBi）按种子配对。只让强星训练从面根经激光环发送、理想中心化不交换，都不受无线电影响，不用重跑。")
+    return Session("hpc73", "面内无线电变弱", tuple(runs), (), (), notes)
+
+
+def hpc74(steps):
+    """Less solar power (exploratory): the solar input of every satellite at half its value. With the platform load
+    unchanged, the GPU and inference-chip satellites then use more than they gain over an orbit and their batteries
+    reach the floor in the afternoon. Our method, hybrid by node, the static version and HO-FL on a ground server with
+    our search, served average, at the steps of the main comparison; RESISC45 with the head rule and EuroSAT; test, a
+    day, seeds 42 to 46, paired with the main comparison. The strong satellites' power is not accounted and the
+    ideal does not depend on it."""
+    keys = [(task, model_key(tuned, task == "t3")) for task in SOLAR_TASKS for tuned, _ in RADIO_CONFIGS]
+    missing = sorted(key for key in keys if key not in steps)
+    if missing:
+        raise KeyError(f"no server step for {missing}: give the main comparison's steps")
+    runs = [Run(run_label(task, config, head_rows=task == "t3", seed=seed, solar=scale), task, config, seed=seed, eval_split="test",
+                head_rows=task == "t3", server_lr=steps[task, model_key(tuned, task == "t3")], solar=scale)
+            for task in SOLAR_TASKS for tuned, config in RADIO_CONFIGS for scale in SOLAR_SCALES for seed in SEEDS]
+    notes = ("探索：太阳能输入减半（太阳能板小或者老化），平台负载不变：GPU 卫星和推理芯片卫星一个轨道周期里用的比充的多，下午电池会降到下限。",
+             "我们的方法、按节点混合、静态版、地面服务器版 HO-FL 加我们的步长搜索，都评估平均模型；用主实验的步长；RESISC45（分类头平均）、EuroSAT；"
+             "测试集，24 个仿真小时，种子 42 到 46，和主实验按种子配对。强星的电量不计、理想中心化不受影响。")
+    return Session("hpc74", "太阳能减半", tuple(runs), (), (), notes)
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
@@ -2847,4 +2918,4 @@ SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
             "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58,
             "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63, "hpc64": hpc64, "hpc65": hpc65, "hpc66": hpc66, "hpc67": hpc67,
-            "hpc68": hpc68, "hpc69": hpc69, "hpc70": hpc70, "hpc71": hpc71, "hpc72": hpc72}
+            "hpc68": hpc68, "hpc69": hpc69, "hpc70": hpc70, "hpc71": hpc71, "hpc72": hpc72, "hpc73": hpc73, "hpc74": hpc74}

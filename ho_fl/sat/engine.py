@@ -178,7 +178,7 @@ def run(cfg):
             raise ValueError(f"The trace at {cfg.trace_dir} does not fit this run (scenario, slot length or duration)")
         roles = trace.roles
         b = SatBackend(cfg)
-        batteries = Batteries(roles)
+        batteries = Batteries(roles, cfg.solar_scale)
         initial = {name: param.detach().clone() for name, param in b.params.items()}
         groups = Groups(initial, roles.planes)
         if method.exchange == "neighbour":   # every plane keeps a replica of its own (m3)

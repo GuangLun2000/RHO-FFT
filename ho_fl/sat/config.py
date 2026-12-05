@@ -180,6 +180,7 @@ class SatConfig:
                                       # weighs less than the exponential one) instead of from the initial model
     server_warmup_h: float = 0.0      # the server step grows linearly over the first this many simulated hours, from
                                       # 1/n of server_lr in the first round to all of it (n: the rounds in them); 0 keeps it
+    solar_scale: float = 1.0          # the solar input of every satellite multiplied by this (smaller or degraded arrays)
     eval_every: int = 6               # rounds between evaluations: one simulated hour
     faults: str = ""                  # fault of E3, e.g. "root:3", "laser:0.3", "flood:0.1", "bitflip:0.01" (ho_fl.sat.protect)
     protect: bool = True
@@ -279,6 +280,8 @@ class SatConfig:
             raise ValueError("served_periods is the time constant of the served average in orbital periods (> 0)")
         if self.server_warmup_h < 0:
             raise ValueError("server_warmup_h is a number of simulated hours (0 keeps the server step constant)")
+        if not self.solar_scale > 0:
+            raise ValueError("solar_scale multiplies the solar input of every satellite (> 0; 1 keeps config.CLASS_SPECS)")
         if self.lr == 0:
             self.lr = self.spec.lr
         if self.t_fwd == 0:

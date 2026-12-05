@@ -270,10 +270,10 @@ def build_session(name, tuned_from=None):
             raise SystemExit(f"{name} takes its server steps from {grids.name}: give --tuned-from <root of the {grids.name} session>, or a JSON file of its selections")
         top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in grids.tunings}
         return S.SESSIONS[name](steps_given(tuned_from, grids), top)
-    if name == "hpc72":
+    if name in ("hpc72", "hpc73", "hpc74"):
         if not tuned_from or not str(tuned_from).endswith(".json"):
-            raise SystemExit("hpc72 takes the main comparison's steps from a JSON file ({\"task|config[+hr]\": step})")
-        return S.hpc72({tuple(key.split("|")): value for key, value in json.loads(Path(tuned_from).read_text()).items()})
+            raise SystemExit(f"{name} takes the main comparison's steps from a JSON file ({{\"task|config[+hr]\": step}})")
+        return S.SESSIONS[name]({tuple(key.split("|")): value for key, value in json.loads(Path(tuned_from).read_text()).items()})
     if name in ("hpc53", "hpc59"):
         if not tuned_from or "+" in str(tuned_from):
             raise SystemExit(f"{name} takes its server steps from hpc52: give --tuned-from <root of the hpc52 session>, or a JSON file of its selections")

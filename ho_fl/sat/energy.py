@@ -35,10 +35,10 @@ class Batteries:
     """Charge of every satellite in Wh. Backbone satellites are not accounted: their capacity is zero here and
     every request is feasible."""
 
-    def __init__(self, roles):
+    def __init__(self, roles, solar_scale=1.0):
         self.kinds = [roles.kind(sid) for sid in range(roles.count)]
         self.capacity = np.array([CLASS_SPECS[kind].battery_wh for kind in self.kinds])
-        self.solar_w = np.array([CLASS_SPECS[kind].solar_w for kind in self.kinds])
+        self.solar_w = np.array([CLASS_SPECS[kind].solar_w for kind in self.kinds]) * solar_scale
         self.bus_w = np.array([CLASS_SPECS[kind].bus_w for kind in self.kinds])
         self.level = self.capacity.copy()
 
