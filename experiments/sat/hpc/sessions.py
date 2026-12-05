@@ -85,6 +85,13 @@ CONFIGS.update({
     "all_hless": ("m7", "line,hless", "修订后的方法（一阶部分除以全部参与者），GPU 卫星显存少一档"),
 })
 AVERAGED_OF = {"ideal_avg": "ideal", "backbone_avg": "backbone", "per_node_avg": "per_node", "revised_avg": "revised", "all_avg": "revised_all"}
+# 2026-12-05 (hpc34): the two in-orbit baselines under HO-FL's rule, also evaluated through the served average. Kept out of
+# AVERAGED_OF, whose entries define hpc30's runs.
+CONFIGS.update({
+    "per_node_all_avg": ("m5", "line,orbit_avg", "按节点混合，一阶部分除以全部参与者，加步长搜索（也评估一个轨道周期的平均模型）"),
+    "static_all_avg": ("m6", "line,orbit_avg", "静态分界，一阶部分除以全部参与者，加步长搜索（也评估一个轨道周期的平均模型）"),
+})
+SERVED_OF = {**AVERAGED_OF, "per_node_all_avg": "per_node_all", "static_all_avg": "static_all"}
 GROUND_THREE = ["cambridge", "punta_arenas", "hartebeesthoek"]   # the three stations of config.GROUND_STATIONS
 
 # The method study of 2026-11-26 (Colab) and 2026-12-04 (Zenith, job 42521190): its run directories under
@@ -1482,7 +1489,50 @@ def hpc33(steps):
     return Session("hpc33", "测得的噪声规模能否预测参与者多少何时有用", tuple(runs), (), (), notes)
 
 
+# --- hpc34: the main table complete under HO-FL's rule; the spreads on EuroSAT and HumAID to five seeds (2026-12-05) ------
+
+
+def hpc34(steps):
+    """(a) The baselines whose step under HO-FL's rule hpc32 selected: hybrid by node and the static version on HumAID,
+    the static version on EuroSAT (five seeds), which completes the main table under the rule. (b) The within-plane
+    spreads on EuroSAT (0.1, 0.5) and HumAID (0.1), where three seeds left most contrasts undecided: our method, the
+    backbone and the ideal on seeds 45 and 46; hybrid by node (EuroSAT, seeds 45 and 46 after hpc32's 42 to 44) and the
+    static version (all five seeds) under the rule. Test split, one simulated day; every run also evaluates the served
+    average (variant orbit_avg, training unchanged), so each gives both numbers and pairs with the runs without it.
+    ``steps``: hpc2's (backbone, ideal), hpc26's (the method), hpc28's (hybrid by node on EuroSAT) and hpc32's."""
+    def step(task, config):
+        return steps[task, SERVED_OF[config]]
+
+    needed = [(task, SERVED_OF[config]) for task, config in (("t1", "per_node_all_avg"), ("t1", "static_all_avg"), ("t2", "static_all_avg"),
+                                                              ("t2", "per_node_all_avg"))]
+    needed += [(task, SERVED_OF[config]) for task in ("t1", "t2") for config in ("all_avg", "backbone_avg", "ideal_avg")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc2's, hpc26's, hpc28's and hpc32's roots")
+    runs = []
+
+    def add(task, config, seed, alpha=None):
+        label = run_label(task, config, seed=seed) + (f"-sa{alpha:g}" if alpha is not None else "")
+        runs.append(Run(label, task, config, seed=seed, eval_split="test", satellite_alpha=alpha, server_lr=step(task, config)))
+
+    for task, config in (("t1", "per_node_all_avg"), ("t1", "static_all_avg"), ("t2", "static_all_avg")):
+        for seed in SEEDS:
+            add(task, config, seed)
+    for task, alpha in (("t2", 0.1), ("t2", 0.5), ("t1", 0.1)):
+        for config in ("all_avg", "backbone_avg", "ideal_avg") + (("per_node_all_avg",) if task == "t2" else ()):
+            for seed in SEEDS[3:]:
+                add(task, config, seed, alpha)
+        for config in ("static_all_avg",) + (("per_node_all_avg",) if task == "t1" else ()):
+            for seed in SEEDS:
+                add(task, config, seed, alpha)
+    notes = ("测试集，24 个仿真小时；每次运行同时评估复本本身和它在一个轨道周期上的平均（训练不变，所以复本的数字和不加平均的同样运行一样）。",
+             "按节点混合、静态分界都用 HO-FL 的规则加步长搜索；HumAID 上两者和 EuroSAT 上静态分界的步长是 hpc32 选的，EuroSAT 上按节点混合是 hpc28 选的。",
+             "(a) 主表：HumAID 上按节点混合、静态分界，EuroSAT 上静态分界，种子 42 到 46。(b) EuroSAT 面内差异 0.1、0.5 和 HumAID 面内差异 0.1："
+             "我们的方法、只让强星训练、理想中心化补种子 45、46；按节点混合（EuroSAT 补 45、46，HumAID 五个种子）和静态分界（五个种子）。")
+    return Session("hpc34", "HO-FL 的一阶规则：主表补全，EuroSAT 和 HumAID 的数据差异补到五个种子", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
-            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33}
+            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34}

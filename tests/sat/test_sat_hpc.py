@@ -62,10 +62,12 @@ def fake_steps5():
                                      S.hpc32({**{(task, key): 30.0 for task in ("t2", "t3") for key in ("revised_all", "revised_all+hr")},
                                               ("t3", "per_node_all+hr"): 100.0, ("t2", "per_node_all"): 30.0}),
                                      S.hpc33({("t3", "revised_all+hr"): 30.0, ("t2", "revised_all"): 30.0, ("t1", "revised_all"): 100.0,
-                                              ("t3", "backbone+hr"): 10.0, ("t2", "backbone"): 10.0, ("t1", "backbone"): 10.0})],
+                                              ("t3", "backbone+hr"): 10.0, ("t2", "backbone"): 10.0, ("t1", "backbone"): 10.0}),
+                                     S.hpc34({(task, config): 30.0 for task in ("t1", "t2") for config in ("per_node_all", "static_all", "revised_all",
+                                                                                                         "backbone", "ideal")})],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
-                              "hpc32", "hpc33"])
+                              "hpc32", "hpc33", "hpc34"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
