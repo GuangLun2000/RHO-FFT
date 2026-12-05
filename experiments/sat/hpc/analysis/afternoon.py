@@ -1,7 +1,7 @@
-"""The sessions of 2026-12-05 afternoon (hpc49 to hpc56): every comparison they were run for, as paired contrasts over
+"""The sessions of 2026-12-05 afternoon (hpc49 to hpc63): every comparison they were run for, as paired contrasts over
 seeds (acc.contrast). Reads every session folder under HPC_RESULTS (point it at a folder that holds the morning's and
 the afternoon's sessions). The served average where both runs record it, else the replica, as each line says.
-Usage: HPC_RESULTS=<merged folder> python afternoon.py [section ...]   (sections: A B C D E F; default all)"""
+Usage: HPC_RESULTS=<merged folder> python afternoon.py [section ...]   (sections: A B C D E F G; default all)"""
 import io, contextlib, glob, statistics, sys
 from pathlib import Path
 with contextlib.redirect_stdout(io.StringIO()):
@@ -10,7 +10,7 @@ import acc
 
 R = T.R
 S42, S47, S10 = range(42, 47), range(47, 52), range(42, 52)
-WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("ABCDEF")
+WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("ABCDEFG")
 
 
 def run_of(label):
@@ -86,6 +86,10 @@ def section_a():
             table(f"A2 {name}：HO-FL 加我们的步长搜索和平均模型（平均模型，种子 42 到 46）",
                   [("HO-FL 加强版，1 个地面站", f"{task}-ground_line_avg{rows}-s{{s}}"), ("HO-FL 加强版，3 个地面站", f"{task}-ground_line_avg-3gs{rows}-s{{s}}")],
                   "我们的方法", f"{task}-all_avg{rows}-s{{s}}", S42, True, day=day)
+    for day in (False, True):
+        table("A2' HumAID，每个配置都用按全天平均选的步长 30（hpc61；我们的方法 hpc38；平均模型，种子 42 到 46）",
+              [("HO-FL 加强版，1 个地面站，步长 30", "t1-ground_line_avg-lr30-s{s}"), ("HO-FL 加强版，3 个地面站，步长 30", "t1-ground_line_avg-3gs-lr30-s{s}")],
+              "我们的方法（步长 30）", "t1-all_avg-lr30-s{s}", S42, True, day=day)
     for task, rows, name in (("t3", "-hr", "RESISC45（分类头平均）"), ("t2", "", "EuroSAT")):
         table(f"A3 {name}：零阶方向从每步 2 个加到 8 个（复本，种子 42 到 46）",
               [("HDO 式按节点混合，2 个方向", f"{task}-per_node_brief{rows}-s{{s}}"), ("HDO 式按节点混合，8 个方向", f"{task}-per_node_brief{rows}-q8-s{{s}}"),
@@ -125,15 +129,19 @@ def section_b():
         table(f"B4' {name}：同上，十个种子 42 到 51（复本）", cases, "我们的方法", f"{task}-all_avg{rows}-s{{s}}", S10, False)
 
 
+SEED_SETS = ((S42, "种子 42 到 46"), (S47, "种子 47 到 51"), (S10, "十个种子 42 到 51"))
+
+
 def section_c():
-    print("\n## C hpc52、hpc53：两倍大的星座（240 颗）")
+    print("\n## C hpc52、hpc53、hpc59：两倍大的星座（240 颗）")
     for task, rows, name in (("t3", "-hr", "RESISC45（分类头平均）"), ("t2", "", "EuroSAT"), ("t1", "", "HumAID")):
-        table(f"C {name}，240 颗（在轨配置读平均模型，种子 42 到 46）",
-              [("按节点混合（加强版）", f"{task}-per_node_all_avg{rows}-n240-s{{s}}"), ("只让强星训练", f"{task}-backbone_avg{rows}-n240-s{{s}}"),
-               ("理想中心化", f"{task}-ideal_avg{rows}-n240-s{{s}}")],
-              "我们的方法", f"{task}-all_avg{rows}-n240-s{{s}}", S42, True)
-        table(f"C {name}，240 颗：地面服务器版 HO-FL 原版（复本）", [("HO-FL 原版，1 个地面站", f"{task}-ground{rows}-n240-s{{s}}")],
-              "我们的方法", f"{task}-all_avg{rows}-n240-s{{s}}", S42, False)
+        for seeds, words in SEED_SETS:
+            table(f"C {name}，240 颗（在轨配置读平均模型，{words}）",
+                  [("按节点混合（加强版）", f"{task}-per_node_all_avg{rows}-n240-s{{s}}"), ("只让强星训练", f"{task}-backbone_avg{rows}-n240-s{{s}}"),
+                   ("理想中心化", f"{task}-ideal_avg{rows}-n240-s{{s}}")],
+                  "我们的方法", f"{task}-all_avg{rows}-n240-s{{s}}", seeds, True)
+            table(f"C {name}，240 颗：地面服务器版 HO-FL 原版（复本，{words}）", [("HO-FL 原版，1 个地面站", f"{task}-ground{rows}-n240-s{{s}}")],
+                  "我们的方法", f"{task}-all_avg{rows}-n240-s{{s}}", seeds, False)
         table(f"C {name}，120 颗（主实验，对照用）",
               [("按节点混合（加强版）", f"{task}-per_node_all_avg{rows}-s{{s}}"), ("只让强星训练", f"{task}-backbone_avg{rows}-s{{s}}"),
                ("理想中心化", f"{task}-ideal_avg{rows}-s{{s}}")], "我们的方法", f"{task}-all_avg{rows}-s{{s}}", S42, True)
@@ -144,11 +152,13 @@ def section_c():
 
 
 def section_d():
-    print("\n## D hpc54、hpc55：更大的语言模型（SmolLM3-3B，HumAID）")
-    table("D HumAID，SmolLM3-3B（在轨配置读平均模型，种子 42 到 46）",
-          [("按节点混合（加强版）", "t4-per_node_all_avg-s{s}"), ("只让强星训练", "t4-backbone_avg-s{s}"), ("理想中心化", "t4-ideal_avg-s{s}")],
-          "我们的方法", "t4-all_avg-s{s}", S42, True)
-    table("D HumAID，SmolLM3-3B：纯零阶泛洪（复本）", [("纯零阶泛洪", "t4-zo_flood-s{s}")], "我们的方法", "t4-all_avg-s{s}", S42, False)
+    print("\n## D hpc54、hpc55、hpc60：更大的语言模型（SmolLM3-3B，HumAID）")
+    for seeds, words in SEED_SETS:
+        for day in (False, True):
+            table(f"D HumAID，SmolLM3-3B（在轨配置读平均模型，{words}）",
+                  [("按节点混合（加强版）", "t4-per_node_all_avg-s{s}"), ("只让强星训练", "t4-backbone_avg-s{s}"), ("理想中心化", "t4-ideal_avg-s{s}")],
+                  "我们的方法", "t4-all_avg-s{s}", seeds, True, day=day)
+        table(f"D HumAID，SmolLM3-3B：纯零阶泛洪（复本，{words}）", [("纯零阶泛洪", "t4-zo_flood-s{s}")], "我们的方法", "t4-all_avg-s{s}", seeds, False)
     for config in ("all_avg", "backbone_avg", "per_node_all_avg", "ideal_avg"):
         big, small = values(f"t4-{config}-s{{s}}", S42, True), values(f"t1-{config}-s{{s}}", S42, True)
         if big and small:
@@ -179,7 +189,22 @@ def section_f():
             print(f"- 14 个本地步减 5 个本地步：{contrast_cell(more, base)}")
 
 
+def section_g():
+    print("\n## G hpc62、hpc63：地面服务器（3 个地面站），计算加到和我们的方法一样多（每次参与 10 个本地步）")
+    for task, rows, name in (("t3", "-hr", "RESISC45（分类头平均）"), ("t2", "", "EuroSAT"), ("t1", "", "HumAID")):
+        for day in (False, True):
+            table(f"G {name}（平均模型，种子 42 到 46）",
+                  [("HO-FL 加强版，3 个地面站，10 个本地步（一天的计算是 5 步时的 2 倍）", f"{task}-ground_line_avg-3gs{rows}-e10-s{{s}}"),
+                   ("HO-FL 加强版，3 个地面站，5 个本地步（hpc42、hpc50）", f"{task}-ground_line_avg-3gs{rows}-s{{s}}")],
+                  "我们的方法", f"{task}-all_avg{rows}-s{{s}}", S42, True, day=day)
+            more, base = (values(f"{task}-ground_line_avg-3gs{rows}-e10-s{{s}}", S42, True, day=day),
+                          values(f"{task}-ground_line_avg-3gs{rows}-s{{s}}", S42, True, day=day))
+            if more and base:
+                print(f"- 10 个本地步减 5 个本地步：{contrast_cell(more, base)}")
+
+
 if __name__ == "__main__":
-    for key, function in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d), ("E", section_e), ("F", section_f)):
+    for key, function in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d), ("E", section_e), ("F", section_f),
+                          ("G", section_g)):
         if key in WHICH:
             function()

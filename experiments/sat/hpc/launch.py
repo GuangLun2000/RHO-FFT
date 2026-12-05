@@ -611,10 +611,14 @@ def launch(args, session):
 
 
 def write_report(session, root, previous_root=None):
+    """The shards of a session each write the report when they end; each file is written aside and renamed into place,
+    so two shards that end together leave the later report whole instead of an interleaving of both (hpc53)."""
     data = R.collect(session, root, previous_root)
     text = R.render(data)
-    (root / "report.md").write_text(text + "\n", encoding="utf-8")
-    (root / "report.json").write_text(json.dumps(data, indent=1, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
+    for name, content in (("report.md", text + "\n"), ("report.json", json.dumps(data, indent=1, ensure_ascii=False, default=str) + "\n")):
+        aside = root / f".{name}.{os.getpid()}"
+        aside.write_text(content, encoding="utf-8")
+        os.replace(aside, root / name)
     return text
 
 
