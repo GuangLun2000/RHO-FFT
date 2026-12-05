@@ -294,11 +294,12 @@ def hours(value):
 def config_name(key):
     """A configuration in plain words; ``+hr`` marks the head rule, ``+3gs`` three ground stations."""
     base, *rules = key.split("+")
-    faults = [rule for rule in rules if rule not in ("hr", "3gs") and not rule.startswith("sa")]
+    faults = [rule for rule in rules if rule not in ("hr", "3gs") and not rule.startswith(("sa", "pib"))]
     alphas = [rule[2:] for rule in rules if rule.startswith("sa")]
+    scarce = [rule[3:] for rule in rules if rule.startswith("pib")]
     return (S.CONFIGS[base][2] + ("，分类头按类别平均" if "hr" in rules else "") + ("，3 个地面站" if "3gs" in rules else "")
             + "".join(f"，故障 {rule.rstrip('!')}{'（无保护）' if rule.endswith('!') else '（有保护）'}" for rule in faults)
-            + "".join(f"，面内数据差异 α={alpha}" for alpha in alphas))
+            + "".join(f"，面内数据差异 α={alpha}" for alpha in alphas) + "".join(f"，强星受邀概率 {value}" for value in scarce))
 
 
 def short(label, runs):
@@ -497,6 +498,8 @@ def main(argv=None):
         session = S.hpc10({**steps_from(first, S.hpc2()), **steps_from(second, S.hpc4())})
     elif args.session == "e3r":
         session = S.e3r(steps_from(args.tuned_from, S.hpc4())["t3", "revised+hr"])
+    elif args.session == "hpc14":
+        session = S.hpc14(steps_from(args.tuned_from, S.hpc13()))
     elif args.session == "hpc11":
         session = S.hpc11(steps_from(args.tuned_from, S.hpc4()))
     elif args.session == "hpc12":

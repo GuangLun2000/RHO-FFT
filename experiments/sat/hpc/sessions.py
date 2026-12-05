@@ -710,5 +710,52 @@ def hpc12(steps):
     return Session("hpc12", "RESISC45：地面服务器版，五个种子", tuple(runs), (), (), notes)
 
 
+# --- hpc13 and hpc14: scarce backbone satellites with the server step selected again (2026-12-05) --------------------------
+SCARCE_TUNED = (0.1, 0.05)
+SCARCE_RETUNE = ("backbone", "per_node", "revised")
+
+
+def hpc13():
+    """The server step again for scarce backbone satellites (invitation probability 0.1 and 0.05) on RESISC45. hpc8
+    ran them at the steps selected for the usual probability 0.5, and the backbone-only method fell to chance: is that
+    the method, or a step chosen for about six senders a round applied to one? 12 simulated hours, seed 42,
+    validation, steps 1 to 100; the step key is ``<config>+pib<probability>``."""
+    runs, tunings = [], []
+    for pi_b in SCARCE_TUNED:
+        for config in SCARCE_RETUNE:
+            labels = []
+            for step in STEPS_WIDE:
+                runs.append(Run(run_label("t3", config, pi_b=pi_b, server_lr=step, prefix="tune-"), "t3", config, hours=TUNE_HOURS, server_lr=step,
+                                pi_b=pi_b))
+                labels.append((step, runs[-1].label))
+            tunings.append(Tuning("t3", f"{config}+pib{pi_b:g}", tuple(labels)))
+    notes = ("RESISC45，强星受邀概率 0.1 和 0.05（常规 0.5）：只让强星训练、按节点混合、修订后的方法各自重新选服务器步长；"
+             "12 个仿真小时、验证集、种子 42，步长 1 到 100，规则与 hpc2、hpc4 相同。",)
+    return Session("hpc13", "RESISC45：强星变少时重新选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc14(steps):
+    """Scarce backbone satellites on RESISC45 at the steps hpc13 selected for them (``steps``): three seeds, test
+    split, one simulated day, the seeds of hpc8 (which used the steps of the usual probability)."""
+    missing = [("t3", f"{config}+pib{pi_b:g}") for pi_b in SCARCE_TUNED for config in SCARCE_RETUNE
+               if ("t3", f"{config}+pib{pi_b:g}") not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc13 and read its report first")
+    runs, contrasts, labels = [], [], {}
+    for pi_b in SCARCE_TUNED:
+        for config in SCARCE_RETUNE:
+            for seed in SEEDS[:3]:
+                label = run_label("t3", config, pi_b=pi_b, seed=seed) + "-retuned"
+                runs.append(Run(label, "t3", config, seed=seed, server_lr=steps["t3", f"{config}+pib{pi_b:g}"], eval_split="test", pi_b=pi_b))
+                labels[config, pi_b, seed] = label
+    for pi_b in SCARCE_TUNED:
+        for other in ("backbone", "per_node"):
+            contrasts.append(Contrast(f"RESISC45，强星受邀概率 {pi_b:g}，各自重新选步长：{CONFIGS['revised'][2]} 对 {CONFIGS[other][2]}",
+                                      tuple((seed, labels["revised", pi_b, seed], labels[other, pi_b, seed]) for seed in SEEDS[:3])))
+    notes = ("RESISC45，强星受邀概率 0.1 和 0.05，测试集，24 个仿真小时，种子 42 到 44；每种配置用 hpc13 为这个概率重新选出的步长。"
+             "hpc8 用的是常规概率下选出的步长，同样的种子。",)
+    return Session("hpc14", "RESISC45：强星变少、重新选步长之后", tuple(runs), (), (), notes, (), tuple(contrasts))
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
-            "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12}
+            "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14}

@@ -45,7 +45,7 @@ def sessions(results):
     """``{name: (session, data)}`` for every session folder under ``results`` that can be built."""
     found = {}
     roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10",
-                                               "hpc11", "hpc12")}
+                                               "hpc11", "hpc12", "hpc13", "hpc14")}
     builders = {"hpc1": lambda: S.hpc1(), "hpc2": lambda: S.hpc2(), "hpc4": lambda: S.hpc4(),
                 "hpc3": lambda: S.hpc3(R.steps_from(roots["hpc2"], S.hpc2())),
                 "hpc5": lambda: S.hpc5({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
@@ -55,7 +55,8 @@ def sessions(results):
                 "e3r": lambda: S.e3r(launched_step(roots["e3r"]) or R.steps_from(roots["hpc4"], S.hpc4())[("t3", "revised+hr")]),
                 "hpc10": lambda: S.hpc10({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
                 "hpc11": lambda: S.hpc11(R.steps_from(roots["hpc4"], S.hpc4())),
-                "hpc12": lambda: S.hpc12(R.steps_from(roots["hpc11"], S.hpc11(R.steps_from(roots["hpc4"], S.hpc4()))))}
+                "hpc12": lambda: S.hpc12(R.steps_from(roots["hpc11"], S.hpc11(R.steps_from(roots["hpc4"], S.hpc4())))),
+                "hpc13": lambda: S.hpc13(), "hpc14": lambda: S.hpc14(R.steps_from(roots["hpc13"], S.hpc13()))}
     for name, root in roots.items():
         if not (root / "runs").exists():
             continue
@@ -457,6 +458,13 @@ def scarcity_figure(plt, found, out):
     tasks = [task for task in ("t2", "t3") if any(key[0] == task and key[2] < 0.5 for key in table)]
     if not tasks:
         return None
+    retuned = {}   # hpc14: the same scarce settings with each configuration's step selected again for them (hpc13)
+    if "hpc14" in found:
+        session, data = found["hpc14"]
+        for run in session.runs:
+            result = data["runs"].get(run.label)
+            if R.usable(result):
+                retuned.setdefault((run.task, run.config, run.pi_b), {})[run.seed] = result
     figure, axes = plt.subplots(1, len(tasks), figsize=(5.6 * len(tasks), 3.8), squeeze=False)
     summary = {}
     for axis, task in zip(axes[0], tasks):
@@ -469,6 +477,15 @@ def scarcity_figure(plt, found, out):
             spread = [100 * statistics.stdev(result["final"] for result in seeds.values()) if len(seeds) > 1 else 0 for _, seeds in points]
             axis.errorbar([pi for pi, _ in points], means, yerr=spread, color=colour, marker=marker, linestyle=style, label=SHORT[config], capsize=2)
             summary[f"{task}:{config}"] = {f"{pi:g}": {"mean": mean, "seeds": len(seeds)} for (pi, seeds), mean in zip(points, means)}
+        for config in S.SCARCE_RETUNE:
+            points = sorted((pi, seeds) for (t, c, pi), seeds in retuned.items() if t == task and c == config)
+            if not points:
+                continue
+            colour, marker, _ = COLOURS[config]
+            means = [100 * statistics.mean(result["final"] for result in seeds.values()) for _, seeds in points]
+            axis.plot([pi for pi, _ in points], means, color=colour, marker=marker, markerfacecolor="white", linestyle="-.",
+                      label=SHORT[config] + ", step re-selected")
+            summary[f"{task}:{config}:retuned"] = {f"{pi:g}": {"mean": mean, "seeds": len(seeds)} for (pi, seeds), mean in zip(points, means)}
         axis.set_xscale("log")
         axis.set_xticks([0.05, 0.1, 0.25, 0.5])
         axis.set_xticklabels(["0.05", "0.1", "0.25", "0.5"])
