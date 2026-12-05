@@ -68,6 +68,17 @@ Methods and controls added on 2026-12-05 (brief v2, sections 6.4 and 6.7; docs/r
     fo_only     every zeroth-order part is switched off (brief: m7_fo_only): hybrid satellites train the blocks
                 above their cut and leave the others alone; forward-only satellites train the head of a vision
                 task and do not take part in a text task, where they would have nothing to train.
+
+Variant added on 2026-12-05, from the step grids of hpc2 and hpc4 (colab_results_feedback/4_HPC_results/hpc2/分析.md):
+
+    restart     with a search and a fixed coefficient (``line,mom90``): the coefficient is added in a round only when
+                the pooled probes say the loss still falls along the previous step (``step_length`` finds a positive
+                ``alpha``); when they say it now rises, or say nothing, the round adds none of the previous step and
+                the momentum starts again from the fresh step. The forward-only satellites then do not size the
+                step; they decide when the accumulated step has to be dropped (the gradient restart of accelerated
+                methods, tested here with forward passes only). Why: a fixed 0.9 is the most accurate rule at small
+                server steps and diverges from step 10 on; the measured extension is safe at every step but turns
+                itself off often at small ones.
     no_z        the forward-only satellites do not take part at all (brief: m7_no_z).
     hmore       the memory of a hybrid satellite, one ladder step more (hmore: idle cut 0, imaging cut 3 of 12 ViT
     hless       blocks) or less (hless: 6 and 9; hless2: 9 and 12): how much the depth a hybrid satellite can
@@ -103,6 +114,7 @@ class Method:
     z_top: bool = False       # forward-only satellites backpropagate through the top blocks (exploratory variant "ztop")
     fill: bool = False        # ground server: invitation probabilities scaled up to the number of reachable planes (m1_fill)
     h_shift: int = 0          # hybrid satellites' memory: their cuts move this many ladder steps (-1: more blocks first-order)
+    restart: bool = False     # with a search and a fixed coefficient: none of the previous step when the probes say uphill
 
     @property
     def upstream_rule(self):
@@ -144,6 +156,7 @@ VARIANTS = {
     "hmore": {"h_shift": -1},
     "hless": {"h_shift": 1},
     "hless2": {"h_shift": 2},
+    "restart": {"restart": True},
 }
 # Variants that cannot be combined: two searches, two fixed coefficients, and a fixed coefficient on a search whose
 # extension is switched off (``zo_zeroed`` with a search leaves the extension out; which of the two would hold?).
@@ -161,6 +174,8 @@ def resolve(key, variants=()):
     searched = any(name in chosen for name in ("line", "line_b"))
     if searched and "zo_zeroed" in chosen and any(name in chosen for name in ("mom50", "mom90")):
         raise ValueError("A fixed coefficient and a switched-off extension exclude each other")
+    if "restart" in chosen and not (searched and any(name in chosen for name in ("mom50", "mom90"))):
+        raise ValueError("Variant 'restart' drops a fixed coefficient when the search's probes say uphill: it needs a search and mom50 or mom90")
     if "fo_only" in chosen and any(name in chosen for name in ("zo_zeroed", "line_b")):
         raise ValueError("fo_only switches the zeroth-order part off; zo_zeroed and line_b have nothing left to act on")
     for name in chosen:

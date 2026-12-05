@@ -16,6 +16,7 @@ which the tests check on made-up run directories:
 Imports nothing beyond the standard library and the session lists, so it runs anywhere the files are.
 """
 import argparse
+import dataclasses
 import json
 import statistics
 import sys
@@ -63,6 +64,9 @@ def read_run(root, run, ended=True):
     RUNNING and has no record of its end was stopped from outside (the job ended or was cancelled)."""
     path = Path(root) / "runs" / run.label
     summary, meta, state, config = (read_json(path / name) for name in ("summary.json", "run_meta.json", "status.json", "config.json"))
+    used = (config or {}).get("server_lr")
+    if used is not None and float(used) != float(run.server_lr):
+        run = dataclasses.replace(run, server_lr=float(used))   # the step the run was launched with wins over the plan
     evals = [row for row in read_jsonl(path / "eval.jsonl") if not row.get("final")]
     status = (summary or {}).get("status") or (meta or {}).get("status") or (state or {}).get("status") or "NOT RUN"
     if status == "RUNNING" and meta is None and ended:

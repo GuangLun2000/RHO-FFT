@@ -46,6 +46,8 @@ CONFIGS = {
     "nosearch_hless2": ("m7", "fo_mean,line,zo_zeroed,hless2", "不用测出的步长，GPU 卫星显存少两档"),
     "ground": ("m1", "", "地面服务器版 HO-FL（1 个地面站）"),
     "ground_fill": ("m1", "fill", "地面服务器版 HO-FL，补足人数"),
+    # 2026-12-05 (hpc7): a fixed momentum that the forward-only satellites' probes switch off for a round when they say uphill.
+    "revised_restart90": ("m7", "fo_mean,line,mom90,restart", "修订后的方法，每轮加 0.9 个上一轮的更新、推理芯片卫星测到上坡时这一轮不加（重启）"),
 }
 GROUND_THREE = ["cambridge", "punta_arenas", "hartebeesthoek"]   # the three stations of config.GROUND_STATIONS
 
@@ -279,7 +281,7 @@ def hpc2():
     for config in ROBUST:
         for seed in ROBUST_SEEDS:
             grid("t2", config, seed=seed)
-    notes = ("全部是 12 个仿真小时、验证集；服务器步长 1、3、10、30、100。选步长的规则对每种配置相同：1、3、10 里取最高；最高的是当前最大的步长时，才把下一个更大的步长算进来。",
+    notes = ("全部是 12 个仿真小时、验证集；服务器步长 1、3、10、30、100。选步长的规则对每种配置相同：整个网格里最高的那个（第 2 节同时写出实现说明的逐级规则会选哪个）。",
              "“+hr”表示分类头按类别平均。另外六种配置在种子 43、44 上也跑了全部步长，用来看对步长的敏感程度。")
     return Session("hpc2", "全部配置的服务器步长网格（1 到 100）", tuple(runs), tuple(tunings), (), notes)
 
@@ -399,8 +401,7 @@ MAIN_T3 = ("ideal", "backbone", "backbone_mom90", "zo_flood", "revised", "revise
 
 
 def hpc5(steps):
-    """E3: every fault at two strengths, with and without protection, for the revised method (EuroSAT, three seeds).
-    The ground server (one station, filled up, three stations) and neighbour averaging with five seeds on both tasks.
+    """The ground server (one station, filled up, three stations) and neighbour averaging with five seeds on both tasks.
     RESISC45: the main configurations, with and without the head rule, three seeds; and the class held by forward-only
     satellites alone. All one simulated day on the test split, each configuration at its selected step (``steps``:
     hpc2 and hpc4 together)."""
@@ -512,4 +513,36 @@ def hpc6(steps):
     return Session("hpc6", "混合阶在什么条件下收益最大：面内数据差异、GPU 卫星显存", tuple(runs), (), (), notes, (), tuple(contrasts))
 
 
-SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6}
+# --- hpc7: momentum restarted by the forward-only satellites; the step sensitivity on every task (2026-12-05) --------------
+def hpc7():
+    """Is a fixed momentum that the forward-only satellites' probes switch off in an uphill round (``restart``) as
+    accurate as the fixed momentum at small server steps and as safe as the measured extension at large ones? Steps 1
+    to 100, 12 simulated hours, validation, seeds 42 to 44, on all three tasks, and seed 42 with the head rule on the
+    two vision tasks. Two more seeds over all steps for the configurations it is compared with on RESISC45 and
+    HumAID (EuroSAT's are in hpc2, seed 42 of every task in hpc2 and hpc4)."""
+    runs, tunings = [], []
+
+    def grid(task, config, seed=42, head_rows=False):
+        labels = []
+        for step in STEPS_WIDE:
+            runs.append(Run(run_label(task, config, head_rows=head_rows, server_lr=step, seed=None if seed == 42 else seed, prefix="tune-"),
+                            task, config, seed=seed, hours=TUNE_HOURS, server_lr=step, head_rows=head_rows))
+            labels.append((step, runs[-1].label))
+        return tuple(labels)
+
+    for task in ("t3", "t2", "t1"):
+        tunings.append(Tuning(task, "revised_restart90", grid(task, "revised_restart90")))
+        for seed in ROBUST_SEEDS:
+            grid(task, "revised_restart90", seed=seed)
+    for task in ("t3", "t2"):
+        tunings.append(Tuning(task, "revised_restart90+hr", grid(task, "revised_restart90", head_rows=True)))
+    for task in ("t3", "t1"):
+        for config in ROBUST:
+            for seed in ROBUST_SEEDS:
+                grid(task, config, seed=seed)
+    notes = ("全部是 12 个仿真小时、验证集；服务器步长 1、3、10、30、100；新配置在种子 42 到 44 上跑，比较对象在种子 43、44 上补跑（种子 42 在 hpc2 和 hpc4）。",
+             "重启：每轮照常加 0.9 个上一轮的更新；推理芯片卫星沿上一轮的方向测三次损失，测到“继续往前走损失会上升”（或者没有测量）的那一轮不加，动量从这一轮的新更新重新开始。")
+    return Session("hpc7", "动量加重启（由推理芯片卫星判断）；三个任务上对步长的敏感程度", tuple(runs), tuple(tunings), (), notes)
+
+
+SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7}

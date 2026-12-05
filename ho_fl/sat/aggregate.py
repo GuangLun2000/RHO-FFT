@@ -345,6 +345,8 @@ def advance(groups, reports, delivery, cfg, method, server_lr, probes=None, seen
             beta = 0.0   # the control: the probes are taken and reported, the model does not use them
         elif method.momentum:
             beta = method.momentum if previous else 0.0   # the control: a fixed share instead of the measured one
+            if method.restart and alpha <= 0.0:
+                beta = 0.0   # restart: the probes say the previous step now points uphill (or say nothing)
         if beta:
             for name, tensor in previous.items():
                 new[name].add_(tensor, alpha=beta)

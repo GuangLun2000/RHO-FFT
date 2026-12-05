@@ -560,9 +560,31 @@ def test_a_fixed_coefficient_adds_that_share_of_the_previous_step():
     assert groups.step(0)[name].tolist() == pytest.approx([0.81, 0.9])
 
 
+def test_restart_drops_the_coefficient_when_the_probes_say_uphill():
+    """``restart``: 0.9 of the previous step while the pooled probes fall along it, none when they rise."""
+    from types import SimpleNamespace
+
+    name = "m.layers.0.w"
+    groups = Groups({name: torch.zeros(2)}, planes=1)
+    delivery = SimpleNamespace(beacons={0}, on_time={0}, zo_received={1})
+    method = resolve("m7", ["fo_mean", "line", "mom90", "restart"])
+    assert method.restart and method.momentum == 0.9 and not METHODS["m7"].restart
+    downhill, uphill = [3.0, 2.0, 1.5], [1.0, 2.0, 3.0]
+    betas = []
+    for delta, losses in (([1.0, 0.0], downhill), ([0.0, 1.0], downhill), ([1.0, 1.0], uphill), ([0.0, 1.0], downhill)):
+        report = SimpleNamespace(delta={name: torch.tensor(delta)}, cut=0, zo=False)
+        _, found = advance(groups, {0: report}, delivery, None, method, 1.0, probes={1: {"losses": losses, "examples": 1}})
+        betas.append(found["beta"])
+    assert betas == [0.0, 0.9, 0.0, 0.9]    # no previous step; downhill; uphill: restart; downhill again
+    assert groups.state(0)[name].tolist() == pytest.approx([3.8, 3.9])   # [1,0] + ([0,1] + 0.9 [1,0]) + [1,1] + ([0,1] + 0.9 [1,1])
+    for variants in (["restart"], ["fo_mean", "line", "restart"], ["mom90", "restart"]):
+        with pytest.raises(ValueError):
+            resolve("m7", variants)
+
+
 VARIANT_RUNS_NEW = {"m7 line_b": ("m7", "fo_mean,line_b"), "m7 line mom90": ("m7", "fo_mean,line,mom90"),
                     "m2 mom90": ("m2", "mom90"), "m7 line head_rows": ("m7", "fo_mean,line,head_rows"),
-                    "m0 zonly head_rows": ("m0", "zonly,head_rows")}
+                    "m0 zonly head_rows": ("m0", "zonly,head_rows"), "m7 line mom90 restart": ("m7", "fo_mean,line,mom90,restart")}
 
 
 @pytest.fixture(scope="module")
@@ -598,6 +620,10 @@ def test_new_variants_keep_the_runs_paired_and_do_what_they_say(runs, variant_ru
     for row, other in zip(rounds["m7 line mom90"], measured):
         assert row["search"]["beta"] == (0.0 if row["round"] == 0 else 0.9) and row["search"]["reports"] == other["search"]["reports"]
     assert rounds["m7 line mom90"][1]["search"]["loss"] == measured[1]["search"]["loss"]   # same model until the first extension
+    # Restart: the same probes decide whether the fixed coefficient is added; never anything but 0 or 0.9.
+    restarted = rounds["m7 line mom90 restart"]
+    assert all(row["search"]["beta"] == (0.9 if row["round"] and row["search"]["alpha"] > 0 else 0.0) for row in restarted)
+    assert restarted[1]["search"]["loss"] == measured[1]["search"]["loss"]
     # Momentum on the backbone-only method: the first two rounds are the plain method's, later ones are not.
     plain = read_jsonl(Path(runs["m2"][0].output) / "rounds.jsonl")
     assert [row["task_loss"] for row in rounds["m2 mom90"][:2]] == [row["task_loss"] for row in plain[:2]]
