@@ -153,6 +153,8 @@ class SatConfig:
     pi_ramp: float = 0.0              # invitations go linearly over the run from (1 - pi_ramp) to (1 + pi_ramp) times pi
                                       # (negative: more early, fewer late); 0 keeps them
     served_periods: float = 1.0       # time constant of the served average (variant orbit_avg), in orbital periods
+    served_warm: bool = False         # the served average starts as the plain mean of the rounds so far (until that
+                                      # weighs less than the exponential one) instead of from the initial model
     eval_every: int = 6               # rounds between evaluations: one simulated hour
     faults: str = ""                  # fault of E3, e.g. "root:3", "laser:0.3", "flood:0.1", "bitflip:0.01" (ho_fl.sat.protect)
     protect: bool = True

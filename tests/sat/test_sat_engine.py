@@ -948,6 +948,24 @@ def test_the_served_average_period_changes_only_the_served_model(make, new_varia
         make(method="m7", variant="fo_mean,line,orbit_avg", served_periods=0.0)
 
 
+def test_a_warm_served_average_is_the_plain_mean_until_the_exponential_one_weighs_more():
+    """served_warm: the first rounds are averaged with equal weights (the initial model drops out), then the average
+    is the usual exponential one; without it the average is unchanged."""
+    from ho_fl.sat.aggregate import Groups
+    groups = Groups({"w": torch.zeros(1)}, 2)
+    warm, usual = Averages(groups, 0.75, warm=True), Averages(groups, 0.75)
+    seen = []
+    for value in (1.0, 3.0, 5.0, 7.0, 9.0, 11.0):
+        groups.place(0, {"w": torch.full((1,), value)})
+        warm.update(groups)
+        usual.update(groups)
+        seen.append((warm.state(0)["w"].item(), usual.state(0)["w"].item()))
+    # weights 1, 1/2, 1/3, 1/4 (= 1 - keep), then 1/4 each round
+    assert [round(w, 6) for w, _ in seen[:4]] == [1.0, 2.0, 3.0, 4.0]
+    assert seen[4][0] == pytest.approx(0.75 * 4.0 + 0.25 * 9.0) and seen[5][0] == pytest.approx(0.75 * seen[4][0] + 0.25 * 11.0)
+    assert seen[0][1] == pytest.approx(0.25) and seen[1][1] == pytest.approx(0.75 * 0.25 + 0.25 * 3.0)
+
+
 def test_the_served_average_follows_splits_and_merges_of_the_replicas():
     """A split-off group starts from the average of its group; the average moves by (1 - keep) of the distance."""
     from ho_fl.sat.aggregate import Groups

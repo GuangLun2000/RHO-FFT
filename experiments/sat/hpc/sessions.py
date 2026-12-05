@@ -128,6 +128,7 @@ class Run:
     pi_scale: float = None       # every class's invitation probability multiplied by it (at most 1); None keeps them
     pi_ramp: float = None        # invitations from (1 - pi_ramp) to (1 + pi_ramp) times their value over the run; None keeps them
     served_periods: float = None  # time constant of the served average (orbit_avg) in orbital periods; None keeps one
+    served_warm: bool = False     # the served average starts as the plain mean of the rounds so far
 
     @property
     def method(self):
@@ -156,6 +157,8 @@ class Run:
             values["pi_ramp"] = self.pi_ramp
         if self.served_periods is not None:
             values["served_periods"] = self.served_periods
+        if self.served_warm:
+            values["served_warm"] = True
         return values
 
     def describe(self):
@@ -178,6 +181,8 @@ class Run:
             extra.insert(0, f"受邀概率随时间线性变化，从开始的 {1 - self.pi_ramp:g} 倍到结束的 {1 + self.pi_ramp:g} 倍（总数不变）")
         if self.served_periods is not None:
             extra.insert(0, f"提供的模型在 {self.served_periods:g} 个轨道周期上平均")
+        if self.served_warm:
+            extra.insert(0, "提供的平均模型从头几轮的简单平均开始（不带初始模型）")
         return f"{data} · {config_text(self.config, self.gs3)} · " + "，".join(extra)
 
     def resources(self):
@@ -196,7 +201,8 @@ class Run:
                   + (f"+sa{self.satellite_alpha:g}" if self.satellite_alpha is not None else "")
                   + (f"+pix{self.pi_scale:g}" if self.pi_scale is not None else "")
                   + (f"+ramp{self.pi_ramp:g}" if self.pi_ramp is not None else "")
-                  + (f"+sp{self.served_periods:g}" if self.served_periods is not None else ""))
+                  + (f"+sp{self.served_periods:g}" if self.served_periods is not None else "")
+                  + ("+warm" if self.served_warm else ""))
         return (self.task, config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
@@ -1735,8 +1741,35 @@ def hpc39(steps):
     return Session("hpc39", "主表的平均模型读数补齐", tuple(runs), (), (), notes)
 
 
+# --- hpc40: the served average without the initial model in its first hours (2026-12-05) ------------------------------
+
+
+def hpc40(steps):
+    """hpc35 found the served average's end-of-day accuracy and smoothing the same over half, one and two orbital
+    periods, and its day average lower the longer the period: the exponential average starts from the initial model,
+    which keeps a weight of 0.53 after the first hour (one period) and lags the fastest learning. With served_warm
+    the first rounds are averaged with equal weights (the initial model drops out at once) until that weight falls
+    below the exponential one, after about one period. Our method with HO-FL's rule and the search, one period, the
+    settings of hpc35 (b): RESISC45 with the head rule, EuroSAT, HumAID, EuroSAT with spread 0.1; seeds 42 to 44;
+    paired with hpc30's runs (training unchanged). ``steps``: hpc26's."""
+    needed = [("t3", "revised_all+hr"), ("t2", "revised_all"), ("t1", "revised_all")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc26's root")
+    runs = []
+    for task, alpha in (("t3", None), ("t2", None), ("t1", None), ("t2", 0.1)):
+        rows = task == "t3"
+        for seed in SEEDS[:3]:
+            label = run_label(task, "all_avg", head_rows=rows, seed=seed) + (f"-sa{alpha:g}" if alpha is not None else "") + "-warm"
+            runs.append(Run(label, task, "all_avg", seed=seed, eval_split="test", head_rows=rows, satellite_alpha=alpha, served_warm=True,
+                            server_lr=steps[task, "revised_all" + ("+hr" if rows else "")]))
+    notes = ("测试集，24 个仿真小时，种子 42 到 44；我们的方法（HO-FL 的规则加步长搜索，hpc26 的步长），卫星提供的平均模型时间常数一个轨道周期，"
+             "但开头不带初始模型：头几轮按简单平均，直到它的权重小于指数平均的权重（约一个周期后）。训练不变，和 hpc30 的同样运行配对。",)
+    return Session("hpc40", "卫星提供的平均模型去掉开头的滞后", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
-            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39}
+            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40}

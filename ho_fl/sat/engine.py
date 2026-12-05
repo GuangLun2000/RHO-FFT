@@ -99,8 +99,11 @@ class Averages:
     the replica itself. A group that splits off starts from the average of the group its planes were in; a group
     merged into another is dropped."""
 
-    def __init__(self, groups, keep):
+    def __init__(self, groups, keep, warm=False):
         self.keep = keep   # share of the old average kept each round
+        # warm: the plain mean of the rounds so far for as long as its weight exceeds 1 - keep (about one period), so
+        # the initial model does not linger in the average during the first, fastest hours of learning.
+        self.warm, self.count = warm, 0
         self.states = {group: {name: tensor.detach().float().clone() for name, tensor in groups.state(group).items()} for group in groups.ids}
         self.group_of = list(groups.group_of)
 
@@ -110,9 +113,13 @@ class Averages:
         for group in groups.ids:   # first who starts from what, then the update (a split-off copy takes the old average)
             source = group if group in self.states else self.group_of[groups.members(group)[0]]
             states[group] = self.states[source] if source == group else {name: tensor.clone() for name, tensor in self.states[source].items()}
+        self.count += 1
+        keep, weight = self.keep, 1.0 - self.keep
+        if self.warm and 1.0 / self.count > weight:
+            keep, weight = 1.0 - 1.0 / self.count, 1.0 / self.count
         for group, average in states.items():
             for name, tensor in groups.state(group).items():
-                average[name].mul_(self.keep).add_(tensor.float(), alpha=1.0 - self.keep)
+                average[name].mul_(keep).add_(tensor.float(), alpha=weight)
         self.states, self.group_of = states, list(groups.group_of)
 
     def state(self, group):
@@ -177,7 +184,8 @@ def run(cfg):
         if method.exchange == "neighbour":   # every plane keeps a replica of its own (m3)
             groups.split(0, [[plane] for plane in range(roles.planes)])
         # The served model of the variant orbit_avg: an average whose time constant is one orbital period (served_periods).
-        averages = Averages(groups, math.exp(-cfg.round_s / (cfg.served_periods * trace.meta["period_s"]))) if method.served_average else None
+        averages = (Averages(groups, math.exp(-cfg.round_s / (cfg.served_periods * trace.meta["period_s"])), warm=cfg.served_warm)
+                    if method.served_average else None)
         cuda = torch.device(cfg.device).type == "cuda"
         config = {**cfg.to_dict(), "rounds": cfg.rounds, "method_label": method.label, "method_switches": asdict(method),
                   "task_model": b.task.model, "task_dataset": b.task.dataset, "depth": b.task.depth, "cuts": b.cuts,
