@@ -64,8 +64,66 @@ def plane_arms(roles, plane):
     return arms
 
 
-def deliver(trace, budget, times, decisions, backend, method, round_s):
-    """The outcome of a round's communication for the participants in ``decisions``."""
+def ground_delivery(trace, budget, times, decisions, backend, round_s, view, sites):
+    """The ground-server baseline (m1, brief v2 section 6.5). For every participant the station sends the model to
+    the satellite of its plane that sees a station in the round's first slot and is fewest in-plane hops away, the
+    model goes along the plane to the participant; after training the update goes along the plane to the nearest
+    satellite that sees a station in the last slot and down. An update that arrives after the end of the round is
+    not used (the participant still counts). Ground links use the slant range to the nearest station that sees the
+    satellite in that slot; the station's own transmissions cost no satellite energy."""
+    from .links import GROUND_LINK, RF_TX_POWER_W, hop_delay_s
+    from .scenario import slant_range_km
+
+    roles = trace.roles
+    participants = sorted(sid for sid, decision in decisions.items() if decision.participate)
+    stations = list(trace.meta["ground_stations"])
+    rows = [stations.index(name) for name in sites]
+    sent, energy = {"rf": 0, "laser": 0, "ground": 0}, np.zeros(roles.count)
+    ends = {"first": (view.first_slot, view.gs_first), "last": (view.last_slot, view.gs_last)}
+    positions = {key: trace.ecef(slot) for key, (slot, _) in ends.items()}
+
+    def ground_rate(key, sid):
+        _, seen = ends[key]
+        distance = min(float(slant_range_km(positions[key][sid], name)) for row, name in zip(rows, sites) if seen[row, sid])
+        return GROUND_LINK.rate_bps(distance), distance
+
+    def hops(path, size):
+        for sender, receiver in zip(path, path[1:]):
+            sent["rf"] += size
+            energy[sender] += budget.tx_energy_j(sender, receiver, size)
+        return budget.path(path, size)
+
+    arrival, on_time = {}, set()
+    for sid in participants:
+        decision, plane = decisions[sid], roles.plane(sid)
+        members = [roles.sid(plane, slot) for slot in range(roles.per_plane)]
+        gateways = {key: [g for g in members if seen[rows][:, g].any()] for key, (_, seen) in ends.items()}
+        if not gateways["first"] or not gateways["last"]:
+            continue   # cannot happen: only reachable planes are invited
+        down = min(gateways["first"], key=lambda g: (roles.hops_to_root(sid, roles.slot(g)), g))
+        up = min(gateways["last"], key=lambda g: (roles.hops_to_root(sid, roles.slot(g)), g))
+        rate, distance = ground_rate("first", down)
+        model = backend.full_bytes
+        sent["ground"] += model
+        start = hop_delay_s(model, rate, distance) + hops(list(reversed(roles.path_to_root(sid, roles.slot(down)))), model)
+        size = decision.fo_bytes + (backend.zo_bytes() if decision.zo else backend.beacon_bytes)
+        back = hops(roles.path_to_root(sid, roles.slot(up)), size)
+        rate, distance = ground_rate("last", up)
+        sent["ground"] += size
+        energy[up] += RF_TX_POWER_W * 8 * size / rate
+        arrival[sid] = start + decision.tau_s + back + hop_delay_s(size, rate, distance)
+        if arrival[sid] <= round_s:
+            on_time.add(sid)
+    reporting = {sid for sid in on_time if decisions[sid].zo}
+    return Delivery(times, arrival, on_time, sorted(set(arrival) - on_time), set(participants), reporting,
+                    sorted(sid for sid in participants if decisions[sid].zo and sid not in on_time), 0.0, sent, energy, [set(range(roles.planes))])
+
+
+def deliver(trace, budget, times, decisions, backend, method, round_s, view=None, sites=None):
+    """The outcome of a round's communication for the participants in ``decisions``. ``view`` and ``sites`` (the
+    round's view of the trace, the ground stations) are what the ground-server baseline needs."""
+    if method.exchange == "ground":
+        return ground_delivery(trace, budget, times, decisions, backend, round_s, view, sites)
     roles = trace.roles
     participants = sorted(sid for sid, decision in decisions.items() if decision.participate)
     reporting = [sid for sid in participants if decisions[sid].zo]

@@ -682,3 +682,27 @@ def test_the_resisc45_task_runs_on_the_tiny_images(make):
     config = read_json(Path(cfg.output) / "config.json")
     assert summary["status"] == "COMPLETED" and config["task_dataset"] == "resisc45" and summary["held_out"] is not None
     assert cfg.manifest_path.name.startswith("t3-tiny-zonly")
+
+
+def test_ground_server_uses_only_planes_that_see_a_station(make):
+    """m1: only planes that see the ground station in the round's first and last slot take part; the model and the
+    updates travel over the ground link; fill scales the invitations so more of the reachable satellites join."""
+    from ho_fl.sat.policy import reachable_planes
+
+    def ledger_of(variant=""):
+        cfg = make(method="m1", variant=variant, hours=2.0)
+        summary = run(cfg)
+        assert summary["status"] == "COMPLETED"
+        return cfg, read_jsonl(Path(cfg.output) / "ledger.jsonl"), read_jsonl(Path(cfg.output) / "rounds.jsonl")
+
+    cfg, ledger, rounds = ledger_of()
+    trace = load_trace(cfg.trace_dir)
+    for r in range(cfg.rounds):
+        planes = reachable_planes(trace.view(r, cfg.slots_per_round), trace.roles, trace.meta["ground_stations"], cfg.gs_sites)
+        assert {row["plane"] for row in ledger if row["round"] == r} <= planes
+    assert sum(row["bytes"]["ground"] for row in rounds) > 0 and any(row["first_order_used"] for row in ledger)
+    assert all(row["cut"] == {"B": 0, "H": 6, "Z": 12}[row["kind"]] for row in ledger)   # the fixed cuts of HO-FL
+    _, filled, _ = ledger_of("fill")
+    assert len(filled) > len(ledger) and {(row["round"], row["sid"]) for row in ledger} <= {(row["round"], row["sid"]) for row in filled}
+    with pytest.raises(ValueError):
+        resolve("m7", ["fill"])

@@ -69,7 +69,7 @@ def test_paths_follow_the_cache_directory():
 
 
 @pytest.mark.parametrize("fields", [
-    {"task": "t0"}, {"task": "t3"}, {"method": "m1"}, {"method": "fedavg"}, {"variant": "rf13"}, {"scenario": "s2"},
+    {"task": "t0"}, {"task": "t9"}, {"method": "m9"}, {"method": "fedavg"}, {"variant": "rf13"}, {"scenario": "s2"},
     {"scenario": "s9"}, {"hours": 0}, {"hours": 0.1}, {"mu": 0.0}, {"server_lr": 0.0}, {"E": 0}, {"eval_every": 0},
     {"round_s": 610}, {"deadline_s": 700}, {"pi": {"B": 0.5}}, {"pi": {"B": 0.5, "H": 2.0, "Z": 0.1}},
     {"slowdown": {"B": 1, "H": 0, "Z": 150}}, {"gs_sites": []}, {"gs_sites": ["oslo"]}, {"eval_split": "train"},

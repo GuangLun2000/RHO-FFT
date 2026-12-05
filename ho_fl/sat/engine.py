@@ -206,7 +206,7 @@ def run(cfg):
                 diverged = r   # detected before anything of this round is aggregated or logged
                 break
             trained = _clock(cuda)
-            delivery = deliver(trace, budget, times, decisions, b, method, cfg.round_s)
+            delivery = deliver(trace, budget, times, decisions, b, method, cfg.round_s, view=view, sites=cfg.gs_sites)
             delivered = time.perf_counter()
             search = None
             if method.exchange == "neighbour":
@@ -226,7 +226,7 @@ def run(cfg):
             for sid in participants:
                 compute[sid] = decisions[sid].energy_cmp_j
             before = [batteries.share(sid) for sid in range(roles.count)]
-            if method.exchange in ("orbit", "neighbour"):
+            if method.exchange in ("orbit", "neighbour", "ground"):
                 batteries.update(view.sun_seconds, cfg.round_s, compute + delivery.tx_energy_j)
             energy_total["compute"] += compute
             energy_total["transmit"] += delivery.tx_energy_j

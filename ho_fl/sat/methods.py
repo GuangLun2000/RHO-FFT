@@ -51,6 +51,11 @@ far to go" needs two controls, and the class held by forward-only satellites alo
 
 Methods and controls added on 2026-12-05 (brief v2, sections 6.4 and 6.7; docs/reports/P-S4.md, section 8):
 
+    m1          ground-server HO-FL (brief v2, section 6.5): a ground station is the server. Only planes that see a
+                station in the round's first and last slot take part; the model goes up to a visible satellite and
+                along the plane to each participant, the update back along the plane and down; what arrives after
+                the end of the round is not used. Cuts as in m6 (fixed), zeroth-order part on, no protection.
+                Variant ``fill`` scales the invitation probabilities by planes / reachable planes (brief: m1_fill).
     m3          neighbour averaging (DFedSat): as m2, only backbone satellites train, but nothing is summed over the
                 laser ring: every plane keeps its own replica, applies its own backbone satellite's update and then
                 averages with the replicas of the two adjacent planes (brief v2, section 6.6). Its replicas differ,
@@ -80,7 +85,8 @@ class Method:
                         # "node": 0 for backbone satellites, L for the others; "static": 0, the imaging cut, L by class
     zo: bool            # participants run the zeroth-order part below their cut
     exchange: str       # "server": a virtual server, no network; "orbit": plane sums, laser ring, broadcast and flooding;
-                        # "neighbour": every plane root averages its replica with those of the two adjacent planes
+                        # "neighbour": every plane root averages its replica with those of the two adjacent planes;
+                        # "ground": a ground station is the server, reached through the satellites it sees
     feasibility: bool   # energy and memory decide whether an invited satellite can take part
     c1: bool            # orbit-aware configuration: the cut moves up the ladder when the update would be late
     c3: bool            # protection measures (their checks arrive with the faults in milestone P-S4)
@@ -92,6 +98,7 @@ class Method:
     head_rows: bool = False   # every row of the head is averaged over the participants that saw its class
     exclude: tuple = ()       # classes of satellites that never take part (variant "no_z")
     z_top: bool = False       # forward-only satellites backpropagate through the top blocks (exploratory variant "ztop")
+    fill: bool = False        # ground server: invitation probabilities scaled up to the number of reachable planes (m1_fill)
 
     @property
     def upstream_rule(self):
@@ -112,6 +119,7 @@ METHODS = {
     "m2": Method("m2", "in-orbit first-order", "zero", False, "orbit", True, False, True),
     "m4": Method("m4", "zeroth-order flooding", "depth", True, "orbit", True, False, True),
     "m7": Method("m7", "RHO-FFT", "table", True, "orbit", True, True, True),
+    "m1": Method("m1", "ground-server HO-FL", "static", True, "ground", True, False, False),
     "m3": Method("m3", "neighbour averaging", "zero", False, "neighbour", True, False, True),
     "m5": Method("m5", "per-node hybrid", "node", True, "orbit", True, False, True),
     "m6": Method("m6", "RHO-FFT static", "static", True, "orbit", True, False, True),
@@ -128,6 +136,7 @@ VARIANTS = {
     "fo_only": {"zo": False},
     "no_z": {"exclude": ("Z",)},
     "ztop": {"z_top": True},
+    "fill": {"fill": True},
 }
 # Variants that cannot be combined: two searches, two fixed coefficients, and a fixed coefficient on a search whose
 # extension is switched off (``zo_zeroed`` with a search leaves the extension out; which of the two would hold?).
@@ -150,6 +159,8 @@ def resolve(key, variants=()):
     for name in chosen:
         if name in ("zo_zeroed", "line", "line_b", "fo_only") and not method.zo:
             raise ValueError(f"Variant {name!r} needs a method with a zeroth-order part; {key} has none")
+        if name == "fill" and method.exchange != "ground":
+            raise ValueError("Variant 'fill' belongs to the ground-server method m1")
         if name in ("no_z", "ztop") and method.cut_rule in ("zero",):
             raise ValueError(f"Variant {name!r} acts on forward-only satellites; in {key} none of them backpropagates less than the others")
         method = replace(method, **VARIANTS[name])

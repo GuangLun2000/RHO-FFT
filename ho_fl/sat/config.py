@@ -91,9 +91,9 @@ CLASS_SPECS = {
     "Z": ClassSpec(150.0, 10.0, 0.0, 40.0, 25.0, 10.0),
 }
 
-METHODS = ("m0", "m2", "m3", "m4", "m5", "m6", "m7")   # the methods implemented so far; m1 follows
+METHODS = ("m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7")   # every method of the brief
 DATA_VARIANTS = ("zonly",)           # another partition of the data (section 7.3)
-METHOD_VARIANTS = ("fo_mean", "zo_zeroed", "line", "line_b", "mom50", "mom90", "head_rows", "fo_only", "no_z", "ztop")   # methods.VARIANTS
+METHOD_VARIANTS = ("fo_mean", "zo_zeroed", "line", "line_b", "mom50", "mom90", "head_rows", "fo_only", "no_z", "ztop", "fill")   # methods.VARIANTS
 VARIANTS = DATA_VARIANTS + METHOD_VARIANTS            # the remaining variants of section 6.7 follow with E2
 
 

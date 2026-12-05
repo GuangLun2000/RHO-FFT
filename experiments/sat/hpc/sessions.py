@@ -38,7 +38,10 @@ CONFIGS = {
     "static_nosearch": ("m6", "fo_mean,line,zo_zeroed", "静态版，不用测出的步长"),
     "revised_ztop": ("m7", "fo_mean,line,ztop", "修订后的方法，推理芯片卫星反传最上面几层（改变硬件假设，探索）"),
     "neighbour": ("m3", "", "只和相邻轨道面平均（DFedSat 的做法）"),
+    "ground": ("m1", "", "地面服务器版 HO-FL（1 个地面站）"),
+    "ground_fill": ("m1", "fill", "地面服务器版 HO-FL，补足人数"),
 }
+GROUND_THREE = ["cambridge", "punta_arenas", "hartebeesthoek"]   # the three stations of config.GROUND_STATIONS
 
 # The method study of 2026-11-26 (Colab) and 2026-12-04 (Zenith, job 42521190): its run directories under
 # study/ and the hpc1 runs with the same settings (EuroSAT, 24 simulated hours, server step 1, seed 42, validation).
@@ -67,6 +70,7 @@ class Run:
     zonly: bool = False          # one class only on forward-only satellites (data variant of section 7.3)
     head_rows: bool = False      # the rows of the head averaged over the participants that saw the class
     pi_b: float = None           # invitation probability of the backbone satellites; None keeps 0.5
+    gs3: bool = False            # ground server with three stations instead of one (brief: m1_3gs)
 
     @property
     def method(self):
@@ -83,6 +87,8 @@ class Run:
                   "server_lr": self.server_lr, "eval_split": self.eval_split}
         if self.pi_b is not None:
             values["pi"] = {**DEFAULT_PI, "B": self.pi_b}
+        if self.gs3:
+            values["gs_sites"] = list(GROUND_THREE)
         return values
 
     def describe(self):
@@ -93,6 +99,8 @@ class Run:
             extra.insert(0, "分类头按类别平均")
         if self.pi_b is not None:
             extra.insert(0, f"强星受邀概率 {self.pi_b:g}")
+        if self.gs3:
+            extra.insert(0, "3 个地面站")
         return f"{data} · {CONFIGS[self.config][2]} · " + "，".join(extra)
 
     def resources(self):
@@ -106,7 +114,7 @@ class Run:
 
     def group(self):
         """What the run is apart from its seed (and label): runs that differ only in the seed form one group."""
-        return (self.task, self.config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
+        return (self.task, self.config + ("+3gs" if self.gs3 else ""), self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
 @dataclass(frozen=True)
@@ -153,8 +161,8 @@ def tag(task, zonly=False):
     return task + ("z" if zonly else "")
 
 
-def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, seed=None, pi_b=None, prefix=""):
-    parts = [prefix + tag(task, zonly), config]
+def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, seed=None, pi_b=None, prefix="", gs3=False):
+    parts = [prefix + tag(task, zonly), config + ("-3gs" if gs3 else "")]
     if head_rows:
         parts.append("hr")
     if pi_b is not None:
@@ -337,27 +345,32 @@ GRID_T3 = ("ideal", "backbone", "backbone_mom90", "zo_flood", "revised", "revise
 
 
 def hpc4():
-    """The server step of neighbour averaging on EuroSAT and HumAID, and of the main configurations on RESISC45 with
-    and without the head rule (12 simulated hours, seed 42, validation, steps 1 to 100)."""
+    """The server step of the ground-server baseline (one station, filled up, three stations) and of neighbour
+    averaging on EuroSAT and HumAID, and of the main configurations on RESISC45 with and without the head rule
+    (12 simulated hours, seed 42, validation, steps 1 to 100)."""
     runs, tunings = [], []
 
-    def grid(task, config, head_rows=False):
+    def grid(task, config, head_rows=False, gs3=False):
         labels = []
         for step in STEPS_WIDE:
-            runs.append(Run(run_label(task, config, head_rows=head_rows, server_lr=step, prefix="tune-"), task, config, hours=TUNE_HOURS,
-                            server_lr=step, head_rows=head_rows))
+            runs.append(Run(run_label(task, config, head_rows=head_rows, server_lr=step, prefix="tune-", gs3=gs3), task, config, hours=TUNE_HOURS,
+                            server_lr=step, head_rows=head_rows, gs3=gs3))
             labels.append((step, runs[-1].label))
-        tunings.append(Tuning(task, config + ("+hr" if head_rows else ""), tuple(labels)))
+        tunings.append(Tuning(task, config + ("+hr" if head_rows else "") + ("+3gs" if gs3 else ""), tuple(labels)))
 
     for task in ("t2", "t1"):
         grid(task, "neighbour")
+        grid(task, "ground")
+        grid(task, "ground_fill")
+        grid(task, "ground", gs3=True)
     grid("t2", "neighbour", head_rows=True)
+    grid("t2", "ground", head_rows=True)
     for config in GRID_T3:
         for rows in (False, True):
             grid("t3", config, head_rows=rows)
     notes = ("全部是 12 个仿真小时、验证集、种子 42；服务器步长 1、3、10、30、100，选步长的规则与 hpc2 相同。",
              "RESISC45：45 类遥感图像，存成 128×128（模型照样放大到 224），划分方式与 EuroSAT 相同；River 一类留给推理芯片卫星的划分也一样。")
-    return Session("hpc4", "只和相邻轨道面平均、RESISC45：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+    return Session("hpc4", "地面服务器版、只和相邻轨道面平均、RESISC45：选服务器步长", tuple(runs), tuple(tunings), (), notes)
 
 
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4}

@@ -34,13 +34,14 @@ def fake_steps():
 
 # --- the session lists -----------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("session", [S.hpc1(), S.hpc2(), S.hpc3(fake_steps())], ids=["hpc1", "hpc2", "hpc3"])
+@pytest.mark.parametrize("session", [S.hpc1(), S.hpc2(), S.hpc3(fake_steps()), S.hpc4()], ids=["hpc1", "hpc2", "hpc3", "hpc4"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
     for run in session.runs:   # every configuration resolves (nothing is loaded)
         cfg = SatConfig(**run.fields()).resolve()
         assert (cfg.method, cfg.variant, cfg.server_lr) == (run.method, run.variant, run.server_lr)
+        assert cfg.gs_sites == (S.GROUND_THREE if run.gs3 else ["cambridge"])
         assert run.expected_minutes() > 0 and run.describe().startswith(S.TASK_NAMES[run.task])
     for tuning in session.tunings:
         assert [step for step, _ in tuning.labels] in (list(S.STEPS), list(S.STEPS_WIDE)) and all(label in labels for _, label in tuning.labels)

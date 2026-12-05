@@ -18,6 +18,15 @@ from .roles import memory_floor, next_cut
 SKIP_REASONS = ("memory", "eclipse", "energy", "unreachable")
 
 
+def reachable_planes(view, roles, stations, sites):
+    """Planes that see one of the ground stations ``sites`` in the round's first slot and in its last one (not
+    necessarily with the same satellite): the reachability rule of the ground-server baseline (brief v2, 6.5)."""
+    rows = [list(stations).index(name) for name in sites]
+    first, last = view.gs_first[rows].any(0), view.gs_last[rows].any(0)
+    members = [[roles.sid(plane, slot) for slot in range(roles.per_plane)] for plane in range(roles.planes)]
+    return {plane for plane, sids in enumerate(members) if first[sids].any() and last[sids].any()}
+
+
 def lottery(seed, r, sid):
     """The shared draw U(sid, r) in [0, 1): the same for every method of a seed."""
     return stable_seed(seed, "sat-lottery", r, sid) / 2 ** 32
@@ -54,11 +63,18 @@ def decide(r, view, budget, timeline, batteries, method, cfg, backend, roles):
     """
     task, decisions = backend.task, {}
     orbit = method.exchange == "orbit"
+    reachable, scale = None, 1.0
+    if method.exchange == "ground":
+        reachable = reachable_planes(view, roles, budget.trace.meta["ground_stations"], cfg.gs_sites)
+        if method.fill and reachable:
+            scale = roles.planes / len(reachable)
     for sid in range(roles.count):
         kind = roles.kind(sid)
         draw = lottery(cfg.seed, r, sid)
         sunlit = bool(view.sunlit[sid])
-        decision = Decision(sid=sid, kind=kind, lottery=draw, invited=draw < cfg.pi[kind] and kind not in method.exclude,
+        chance = min(1.0, cfg.pi[kind] * scale) if scale != 1.0 else cfg.pi[kind]
+        decision = Decision(sid=sid, kind=kind, lottery=draw, invited=draw < chance and kind not in method.exclude
+                            and (reachable is None or roles.plane(sid) in reachable),
                             sunlit=sunlit, imaging=kind == "H" and sunlit and bool(view.land[sid]))
         decisions[sid] = decision
         if not decision.invited:

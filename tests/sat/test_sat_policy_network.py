@@ -71,8 +71,12 @@ def test_lottery_is_a_shared_hash():
 
 
 def test_every_method_sees_the_same_invitations(s1):
+    """The same draws for every method. The ground-server baseline invites only satellites of planes that see a
+    ground station (brief v2, section 6.5): its invitations are those of the others within the reachable planes."""
     invited = {name: [sid for sid, d in round_setup(s1, QWEN, r=5, method=name).decisions.items() if d.invited] for name in METHODS}
-    assert len(set(map(tuple, invited.values()))) == 1 and 6 <= len(invited["m7"]) <= 40
+    others = {name: sids for name, sids in invited.items() if name != "m1"}
+    assert len(set(map(tuple, others.values()))) == 1 and 6 <= len(invited["m7"]) <= 40
+    assert set(invited["m1"]) <= set(invited["m7"])
 
 
 # --- decisions -----------------------------------------------------------------------------------------------------------

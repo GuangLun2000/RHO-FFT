@@ -277,9 +277,9 @@ def hours(value):
 
 
 def config_name(key):
-    """A configuration in plain words; ``+hr`` marks the head rule."""
-    base, _, rule = key.partition("+")
-    return S.CONFIGS[base][2] + ("，分类头按类别平均" if rule == "hr" else "")
+    """A configuration in plain words; ``+hr`` marks the head rule, ``+3gs`` three ground stations."""
+    base, *rules = key.split("+")
+    return S.CONFIGS[base][2] + ("，分类头按类别平均" if "hr" in rules else "") + ("，3 个地面站" if "3gs" in rules else "")
 
 
 def short(label, runs):
