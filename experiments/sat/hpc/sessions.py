@@ -1863,8 +1863,42 @@ def hpc42(steps):
     return Session("hpc42", "地面服务器和去掉推理芯片卫星（平均模型）；步长搜索值多少", tuple(runs), tuple(tunings), (), notes)
 
 
+# --- hpc43: the ablations of the method on every task through the served model (2026-12-05) ---------------------------
+CONFIGS.update({
+    "all_nosearch_avg": ("m7", "line,zo_zeroed,orbit_avg", "修订后的方法（一阶部分除以全部参与者），推理芯片卫星照样测，但不用测出的步长（也评估一个轨道周期的平均模型）"),
+})
+
+
+def hpc43(steps):
+    """The two ablations of the method that only RESISC45 had, on every task and through the served model, so that each
+    part of the method has a row on all three tasks (the orbit-aware cut: the static version; the GPU satellites'
+    blocks: hybrid by node; the head rule: RESISC45 without it, all in the main comparison): without the forward-only
+    satellites on EuroSAT and HumAID (RESISC45 in hpc42), at the method's step; without the step search (probes taken,
+    extension left out) on RESISC45 with and without the head rule, EuroSAT and HumAID, at the step hpc42 selected for
+    it by the same protocol (RESISC45's grid was run without the head rule; its step is used for both). Five seeds,
+    test split, one simulated day. ``steps``: hpc26's and hpc42's."""
+    needed = [("t2", "revised_all"), ("t1", "revised_all"), ("t3", "all_nosearch"), ("t2", "all_nosearch"), ("t1", "all_nosearch")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc26's and hpc42's roots")
+    runs = []
+    for task in ("t2", "t1"):
+        for seed in SEEDS:
+            runs.append(Run(run_label(task, "all_noz_avg", seed=seed), task, "all_noz_avg", seed=seed, eval_split="test",
+                            server_lr=steps[task, "revised_all"]))
+    for task, rows in (("t3", True), ("t3", False), ("t2", False), ("t1", False)):
+        for seed in SEEDS:
+            runs.append(Run(run_label(task, "all_nosearch_avg", head_rows=rows, seed=seed), task, "all_nosearch_avg", seed=seed,
+                            eval_split="test", head_rows=rows, server_lr=steps[task, "all_nosearch"]))
+    notes = ("测试集，24 个仿真小时，种子 42 到 46，同时评估平均模型。让方法的每一部分在三个任务上都有一行消融：",
+             "去掉推理芯片卫星（EuroSAT、HumAID；RESISC45 在 hpc42），用我们的方法的步长（hpc26）；"
+             "不用步长搜索（推理芯片卫星照样测，延长量不用；RESISC45 加不加分类头平均、EuroSAT、HumAID），用 hpc42 为它按同一规则选的步长"
+             "（RESISC45 的网格没有加分类头平均，两种都用这个步长）。")
+    return Session("hpc43", "方法各部分的消融：三个任务、平均模型", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
-            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42}
+            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43}
