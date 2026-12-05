@@ -135,6 +135,7 @@ class Run:
     served_warm: bool = False     # the served average starts as the plain mean of the rounds so far
     q: int = None                 # zeroth-order directions per local step; None keeps SatConfig's 2
     scenario: str = None          # constellation (config.SCENARIOS); None keeps s1, 120 satellites
+    local_steps: int = None       # local steps per participation (SatConfig.E); None keeps 5
 
     @property
     def method(self):
@@ -169,6 +170,8 @@ class Run:
             values["q"] = self.q
         if self.scenario is not None:
             values["scenario"] = self.scenario
+        if self.local_steps is not None:
+            values["E"] = self.local_steps
         return values
 
     def describe(self):
@@ -197,6 +200,8 @@ class Run:
             extra.insert(0, f"每个本地步沿 {self.q} 个随机方向做零阶估计")
         if self.scenario is not None:
             extra.insert(0, f"星座 {self.scenario}（{SCENARIO_WORDS.get(self.scenario, self.scenario)}）")
+        if self.local_steps is not None:
+            extra.insert(0, f"每次参与 {self.local_steps} 个本地步（原来 5 个）")
         return f"{data} · {config_text(self.config, self.gs3)} · " + "，".join(extra)
 
     def resources(self):
@@ -213,6 +218,8 @@ class Run:
         if self.q is not None:   # forward passes along the directions grow with q (one plus q per step)
             slower *= (1 + self.q) / 3
         slower *= SCENARIO_SIZE.get(self.scenario, 1.0)   # participants per round grow with the constellation
+        if self.local_steps is not None:   # training grows with the local steps (evaluation does not: an upper bound)
+            slower *= max(1.0, self.local_steps / 5)
         return MINUTES_PER_DAY[self.task] * self.hours / 24.0 * slower * EVALUATES_TWELVE.get(self.config, {}).get(self.task, 1.0)
 
     def group(self):
@@ -223,7 +230,8 @@ class Run:
                   + (f"+ramp{self.pi_ramp:g}" if self.pi_ramp is not None else "")
                   + (f"+sp{self.served_periods:g}" if self.served_periods is not None else "")
                   + ("+warm" if self.served_warm else "") + (f"+q{self.q}" if self.q is not None else "")
-                  + (f"+{self.scenario}" if self.scenario is not None else ""))
+                  + (f"+{self.scenario}" if self.scenario is not None else "")
+                  + (f"+e{self.local_steps}" if self.local_steps is not None else ""))
         return (self.task, config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
@@ -277,7 +285,8 @@ def tag(task, zonly=False):
     return task + ("z" if zonly else "")
 
 
-def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, seed=None, pi_b=None, prefix="", gs3=False, q=None, size=None):
+def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, seed=None, pi_b=None, prefix="", gs3=False, q=None, size=None,
+              local_steps=None):
     parts = [prefix + tag(task, zonly), config + ("-3gs" if gs3 else "")]
     if head_rows:
         parts.append("hr")
@@ -285,6 +294,8 @@ def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, see
         parts.append(f"q{q}")
     if size is not None:   # satellites of another constellation than s1's 120
         parts.append(f"n{size}")
+    if local_steps is not None:   # local steps per participation other than 5
+        parts.append(f"e{local_steps}")
     if pi_b is not None:
         parts.append(f"pib{pi_b:g}")
     if server_lr is not None:
@@ -2383,9 +2394,68 @@ def hpc56(steps):
     return Session("hpc56", "步长搜索的成本：只在一个批次上测", tuple(runs), (), (), notes)
 
 
+# --- hpc57 and hpc58: the strong satellites alone at our method's compute (2026-12-05, afternoon) -------------------------
+MATCHED_STEPS = 14   # local steps per participation of the strong satellites: 14 / 5 = 2.8 times the backbone's daily compute
+MATCHED_TASKS = ("t3", "t2", "t1")
+
+
+def matched_key(rows):
+    """The grid key of the strong satellites alone at MATCHED_STEPS local steps."""
+    return "backbone" + ("+hr" if rows else "") + f"+e{MATCHED_STEPS}"
+
+
+def hpc57():
+    """Server-step grids for the strong satellites alone at our method's compute. bench1 and cost_bench.py put our
+    method's daily compute at 2.4 to 2.7 times that of the strong satellites alone; with 14 local steps per
+    participation instead of 5 they spend 2.8 times, at least as much as our method on every task, on their own data,
+    with the same participations (a strong satellite needs seconds of compute in a 480 s deadline). Whether compute
+    alone buys what the other satellites' data buys. Validation, 12 simulated hours, seed 42, steps 1 to 300;
+    RESISC45 with the head rule, EuroSAT, HumAID. hpc58 tests at the selected steps."""
+    runs, tunings = [], []
+    for task in MATCHED_TASKS:
+        rows = task == "t3"
+        labels = []
+        for step in STEPS_LONG:
+            runs.append(Run(run_label(task, "backbone", head_rows=rows, server_lr=step, prefix="tune-", local_steps=MATCHED_STEPS), task, "backbone",
+                            hours=TUNE_HOURS, server_lr=step, head_rows=rows, local_steps=MATCHED_STEPS))
+            labels.append((step, runs[-1].label))
+        tunings.append(Tuning(task, matched_key(rows), tuple(labels)))
+    notes = (f"只让强星训练，但每次参与做 {MATCHED_STEPS} 个本地步（原来 5 个）：整个星座一天的计算是原来的 {MATCHED_STEPS / 5:g} 倍，"
+             "不少于我们的方法（实测 2.4 到 2.7 倍，cost_bench.py）。参与的卫星和次数不变，多出来的计算都花在强星自己的数据上。",
+             "选服务器步长：验证集，12 个仿真小时，种子 42，步长 1 到 300；RESISC45（分类头平均）、EuroSAT、HumAID。hpc58 用选出的步长测试。")
+    return Session("hpc57", "只让强星训练，计算加到和我们的方法一样多：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc58(steps57, top57):
+    """The test runs of hpc57's grids: the strong satellites alone at 14 local steps, test split, 24 simulated hours,
+    seeds 42 to 46, served average too, at the steps hpc57 selected (``steps57``: ``{(task, matched_key): step}``;
+    ``top57``: the largest step each grid tried), paired with the main comparison's runs of our method and of the strong
+    satellites alone at 5 steps. Where a selected step is the largest tried, one more grid run a step above it."""
+    keys = [(task, matched_key(task == "t3")) for task in MATCHED_TASKS]
+    missing = sorted(key for key in keys if key not in steps57)
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give the root of hpc57")
+    runs, tunings, edge = [], [], []
+    for task, key in keys:
+        rows = task == "t3"
+        for seed in SEEDS:
+            runs.append(Run(run_label(task, "backbone_avg", head_rows=rows, seed=seed, local_steps=MATCHED_STEPS), task, "backbone_avg", seed=seed,
+                            eval_split="test", head_rows=rows, server_lr=steps57[task, key], local_steps=MATCHED_STEPS))
+        if steps57[task, key] == top57[task, key]:
+            step = NEXT_STEP[top57[task, key]]
+            runs.append(Run(run_label(task, "backbone", head_rows=rows, server_lr=step, prefix="tune-", local_steps=MATCHED_STEPS), task, "backbone",
+                            hours=TUNE_HOURS, server_lr=step, head_rows=rows, local_steps=MATCHED_STEPS))
+            tunings.append(Tuning(task, key, ((step, runs[-1].label),)))
+            edge.append(f"{task} {key}: {top57[task, key]:g} -> {step:g}")
+    notes = (f"只让强星训练，每次参与 {MATCHED_STEPS} 个本地步，测试集，24 个仿真小时，种子 42 到 46，用 hpc57 选出的步长，同时评估一个轨道周期的平均模型；"
+             "和主实验里我们的方法、只让强星训练（5 个本地步）按种子配对。",
+             "选出的步长是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
+    return Session("hpc58", "只让强星训练，计算加到和我们的方法一样多：测试", tuple(runs), tuple(tunings), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
-            "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56}
+            "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58}
