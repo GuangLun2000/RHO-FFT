@@ -1768,8 +1768,52 @@ def hpc40(steps):
     return Session("hpc40", "卫星提供的平均模型去掉开头的滞后", tuple(runs), (), (), notes)
 
 
+# --- hpc41: the ladder of the GPU satellites' memory through the served model, and HumAID at spread 0.5 (2026-12-05) -----
+# The rungs of hpc31's ladder, also evaluated through the served average (training unchanged, so each run trains as its
+# twin without it).
+CONFIGS.update({
+    "all_hmore_avg": ("m7", "line,hmore,orbit_avg", "修订后的方法（一阶部分除以全部参与者），GPU 卫星显存多一档（也评估一个轨道周期的平均模型）"),
+    "all_hless_avg": ("m7", "line,hless,orbit_avg", "修订后的方法（一阶部分除以全部参与者），GPU 卫星显存少一档（也评估一个轨道周期的平均模型）"),
+    "all_hless2_avg": ("m7", "line,hless2,orbit_avg", "修订后的方法（一阶部分除以全部参与者），GPU 卫星显存少两档（也评估一个轨道周期的平均模型）"),
+})
+LADDER_SERVED = ("all_hmore_avg", "all_hless_avg", "all_hless2_avg")
+
+
+def hpc41(steps):
+    """(a) The ladder of the GPU satellites' memory read through the served average: hpc31 measured it on RESISC45 with
+    the head rule and spread 0.1 on three seeds, replica only (76.3, 80.6, 85.9 and 87.0 from two rungs less to one
+    more, 67.2 for hybrid by node, whose GPU satellites backpropagate through nothing). One rung more, one and two less,
+    spread 0.1 and the usual data, five seeds, at the method's step; the default rung, hybrid by node, the backbone and
+    the ideal through the served average are in hpc36. (b) HumAID at spread 0.5, the five methods through the served
+    average, five seeds: at 0.1 every method failed on some partitions (hpc34), so the claim that the lead grows with
+    the spread rests on the vision tasks; 0.5 is the point between. Prediction, written before the runs: our method's
+    lead over hybrid by node and over the static version is larger than with the usual data (+1.6 and +2.3, served).
+    ``steps``: hpc2's (backbone, ideal), hpc26's (the method), hpc32's (hybrid by node and static on HumAID)."""
+    needed = [("t3", "revised_all+hr")] + [("t1", config) for config in ("revised_all", "per_node_all", "static_all", "backbone", "ideal")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc2's, hpc26's, hpc28's and hpc32's roots")
+    runs = []
+    for alpha in (0.1, None):
+        for config in LADDER_SERVED:
+            for seed in SEEDS:
+                label = run_label("t3", config, head_rows=True, seed=seed) + (f"-sa{alpha:g}" if alpha is not None else "")
+                runs.append(Run(label, "t3", config, seed=seed, eval_split="test", head_rows=True, satellite_alpha=alpha,
+                                server_lr=steps["t3", "revised_all+hr"]))
+    for config in ("all_avg", "per_node_all_avg", "static_all_avg", "backbone_avg", "ideal_avg"):
+        for seed in SEEDS:
+            runs.append(Run(run_label("t1", config, seed=seed) + "-sa0.5", "t1", config, seed=seed, eval_split="test", satellite_alpha=0.5,
+                            server_lr=steps["t1", SERVED_OF[config]]))
+    notes = ("测试集，24 个仿真小时，种子 42 到 46；每次运行同时评估复本和卫星提供的平均模型（训练不变）。",
+             "(a) GPU 卫星的显存阶梯（能反传的层数，空闲 / 成像，共 12 层）：多一档 12/9、少一档 6/3、少两档 3/0（默认 9/6 在 hpc36）；"
+             "RESISC45，分类头按类别平均，面内数据差异 0.1 和常规数据，我们的方法的步长（hpc26）。",
+             "(b) HumAID 面内数据差异 0.5，五个方法（步长和主表一样：hpc2、hpc26、hpc32）。事先写下的预测：我们的方法对按节点混合、"
+             "静态分界的领先比常规数据下（平均模型 +1.6、+2.3）大。")
+    return Session("hpc41", "显存阶梯（平均模型，五个种子）；HumAID 面内数据差异 0.5", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
-            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40}
+            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41}
