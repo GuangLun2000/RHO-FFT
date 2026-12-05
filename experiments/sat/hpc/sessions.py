@@ -10,7 +10,7 @@ and what else differs (server step, seed, invitation probability of the backbone
 """
 from dataclasses import dataclass, field
 
-TASK_NAMES = {"t1": "HumAID", "t2": "EuroSAT"}
+TASK_NAMES = {"t1": "HumAID", "t2": "EuroSAT", "t3": "RESISC45"}
 DEFAULT_PI = {"B": 0.5, "H": 0.125, "Z": 0.1}   # SatConfig's invitation probabilities (brief v2, section 1.2)
 
 # key -> (method, variants, what it is in plain words)
@@ -37,6 +37,7 @@ CONFIGS = {
     "static": ("m6", "fo_mean,line", "修订后的方法的静态版（分界固定为成像时的分界）"),
     "static_nosearch": ("m6", "fo_mean,line,zo_zeroed", "静态版，不用测出的步长"),
     "revised_ztop": ("m7", "fo_mean,line,ztop", "修订后的方法，推理芯片卫星反传最上面几层（改变硬件假设，探索）"),
+    "neighbour": ("m3", "", "只和相邻轨道面平均（DFedSat 的做法）"),
 }
 
 # The method study of 2026-11-26 (Colab) and 2026-12-04 (Zenith, job 42521190): its run directories under
@@ -49,8 +50,9 @@ STUDY_1204 = (("t2-m2", "t2-backbone"), ("t2-m7-line", "t2-revised"), ("t2-m7-li
 
 # Wall minutes of a run of 24 simulated hours on one GPU by itself (Zenith MI355X, 2026-12-04, without the start-up;
 # HumAID from the A100 estimate of docs/reports/P-S4.md). Only the order of the queue and the projection depend on it.
-MINUTES_PER_DAY = {"t1": 16.0, "t2": 4.5}   # measured in hpc1 (2026-12-05), three runs sharing one MI355X
+MINUTES_PER_DAY = {"t1": 16.0, "t2": 4.5, "t3": 5.0}   # measured in hpc1 (2026-12-05), three runs sharing one MI355X
 SLOWER = {"zo_flood": 2.8, "per_node_brief": 2.8, "zo_flood_nozo": 2.0}   # most participants run forward passes along random directions
+EVALUATES_TWELVE = {"neighbour": {"t1": 3.0, "t2": 2.0, "t3": 2.0}}     # twelve replicas to evaluate instead of one
 
 
 @dataclass(frozen=True)
@@ -99,7 +101,8 @@ class Run:
         return ("trace", f"task:{self.task}", f"partition:{self.task}:{'zonly' if self.zonly else 'base'}:{self.seed}")
 
     def expected_minutes(self):
-        return MINUTES_PER_DAY[self.task] * self.hours / 24.0 * (SLOWER.get(self.config, 1.0) if self.task == "t1" else 1.0)
+        slower = SLOWER.get(self.config, 1.0) if self.task == "t1" else 1.0
+        return MINUTES_PER_DAY[self.task] * self.hours / 24.0 * slower * EVALUATES_TWELVE.get(self.config, {}).get(self.task, 1.0)
 
     def group(self):
         """What the run is apart from its seed (and label): runs that differ only in the seed form one group."""
@@ -328,4 +331,33 @@ def hpc3(steps):
     return Session("hpc3", "主比较（五个种子）、强星变少、只在推理芯片卫星上的数据", tuple(runs), (), (), notes, (), tuple(contrasts))
 
 
-SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3}
+# --- hpc4: neighbour averaging and RESISC45, their server steps (2026-12-05) ----------------------------------------------
+GRID_T3 = ("ideal", "backbone", "backbone_mom90", "zo_flood", "revised", "revised_nosearch", "revised_fixed90", "fo_only",
+           "per_node", "static", "neighbour")
+
+
+def hpc4():
+    """The server step of neighbour averaging on EuroSAT and HumAID, and of the main configurations on RESISC45 with
+    and without the head rule (12 simulated hours, seed 42, validation, steps 1 to 100)."""
+    runs, tunings = [], []
+
+    def grid(task, config, head_rows=False):
+        labels = []
+        for step in STEPS_WIDE:
+            runs.append(Run(run_label(task, config, head_rows=head_rows, server_lr=step, prefix="tune-"), task, config, hours=TUNE_HOURS,
+                            server_lr=step, head_rows=head_rows))
+            labels.append((step, runs[-1].label))
+        tunings.append(Tuning(task, config + ("+hr" if head_rows else ""), tuple(labels)))
+
+    for task in ("t2", "t1"):
+        grid(task, "neighbour")
+    grid("t2", "neighbour", head_rows=True)
+    for config in GRID_T3:
+        for rows in (False, True):
+            grid("t3", config, head_rows=rows)
+    notes = ("全部是 12 个仿真小时、验证集、种子 42；服务器步长 1、3、10、30、100，选步长的规则与 hpc2 相同。",
+             "RESISC45：45 类遥感图像，存成 128×128（模型照样放大到 224），划分方式与 EuroSAT 相同；River 一类留给推理芯片卫星的划分也一样。")
+    return Session("hpc4", "只和相邻轨道面平均、RESISC45：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4}

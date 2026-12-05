@@ -152,7 +152,7 @@ def existing_resources(run, cfg):
         prepared = [data_dir(cache, "humaid", cfg.tiny) / "data.json",
                     cache / "sat" / "tokens" / f"humaid{'-tiny' if cfg.tiny else ''}-{spec.model}-len{spec.max_length}.json"]
     else:
-        prepared = [data_dir(cache, "eurosat", cfg.tiny) / "meta.json"]
+        prepared = [data_dir(cache, "eurosat" if cfg.tiny else spec.dataset, cfg.tiny) / "meta.json"]
     files = dict(zip(run.resources(), ([Path(cfg.trace_dir) / "meta.json"], prepared, [Path(cfg.manifest_path)])))
     return {name for name, paths in files.items() if all(path.exists() for path in paths)}
 

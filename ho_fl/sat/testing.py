@@ -96,4 +96,5 @@ def build_tiny_assets(root, seed=0):
         build_tiny_eurosat(cache, seed)
     common = {"tiny": True, "cache_dir": str(cache), "device": "cpu", "eval_batch_size": 128}
     return {"t1": {**common, "task": "t1", "model_path": str(text_model)},
-            "t2": {**common, "task": "t2", "model_path": str(image_model)}}
+            "t2": {**common, "task": "t2", "model_path": str(image_model)},
+            "t3": {**common, "task": "t3", "model_path": str(image_model)}}   # RESISC45 stands in with EuroSAT's tiny images

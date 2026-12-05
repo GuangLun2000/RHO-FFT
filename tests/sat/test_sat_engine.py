@@ -645,3 +645,40 @@ def test_new_methods_and_controls_do_what_they_say(make):
     assert any(row["kind"] == "Z" for row in top) and all(row["cut"] == 9 and not row["zo"] for row in top if row["kind"] == "Z")
     for ledger in (node, static, only, without, top):   # the same draws for every method of a seed
         assert all(lottery.get((row["round"], row["sid"]), row["lottery"]) == row["lottery"] for row in ledger)
+
+
+def test_neighbour_averaging_steps_each_plane_then_averages_with_its_neighbours():
+    """Three planes, one tensor: plane 1's backbone satellite sends +3, planes 0 and 2 send nothing."""
+    from types import SimpleNamespace
+    from ho_fl.sat.aggregate import neighbour_round
+
+    name = "m.layers.0.w"
+    groups = Groups({name: torch.zeros(1)}, planes=3)
+    groups.split(0, [[0], [1], [2]])
+    roles = SimpleNamespace(plane=lambda sid: sid // 10)
+    report = SimpleNamespace(delta={name: torch.tensor([3.0])}, cut=0)
+    neighbour_round(groups, {10: report}, SimpleNamespace(on_time={10}), roles, server_lr=2.0)
+    # After the step plane 1 is at 6; every plane then averages itself with its two neighbours (a ring of three).
+    assert [groups.state(groups.of_plane(plane))[name].item() for plane in range(3)] == [2.0, 2.0, 2.0]
+    neighbour_round(groups, {10: report}, SimpleNamespace(on_time=set()), roles, server_lr=2.0)   # late: no step
+    assert [groups.state(groups.of_plane(plane))[name].item() for plane in range(3)] == [2.0, 2.0, 2.0]
+
+
+def test_neighbour_averaging_runs_with_a_replica_per_plane(make):
+    cfg = make(method="m3")
+    summary = run(cfg)
+    ledger, rounds = read_jsonl(Path(cfg.output) / "ledger.jsonl"), read_jsonl(Path(cfg.output) / "rounds.jsonl")
+    evals = read_jsonl(Path(cfg.output) / "eval.jsonl")
+    assert summary["status"] == "COMPLETED" and all(row["kind"] == "B" and row["cut"] == 0 for row in ledger)
+    assert all(row["replica_groups"] == 12 for row in rounds) and all(row["zo_reports"]["sent"] == 0 for row in rounds)
+    assert all(row["bytes"]["laser"] > 0 for row in rounds)   # every root sends its replica to its two neighbours
+    assert evals[-1]["replica_groups"] == 12 and evals[-1]["replica_difference"] > 0   # the replicas drift apart
+
+
+def test_the_resisc45_task_runs_on_the_tiny_images(make):
+    """RESISC45 (t3) on the tiny assets: the code path of the harder image task, with EuroSAT's tiny images."""
+    cfg = make(task="t3", method="m7", variant="zonly,fo_mean,line")
+    summary = run(cfg)
+    config = read_json(Path(cfg.output) / "config.json")
+    assert summary["status"] == "COMPLETED" and config["task_dataset"] == "resisc45" and summary["held_out"] is not None
+    assert cfg.manifest_path.name.startswith("t3-tiny-zonly")

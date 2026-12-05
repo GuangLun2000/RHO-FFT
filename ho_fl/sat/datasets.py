@@ -44,6 +44,18 @@ PLANE_ALPHA = 0.5             # Dirichlet concentration of a plane's class prior
 SATELLITE_ALPHA = 5.0         # Dirichlet concentration of a satellite's class distribution around its plane's
 ZONLY_EVENTS = 2              # HumAID: the last events in name order are held out
 ZONLY_CLASS = 8               # EuroSAT: the class with this number in the dataset's label order is held out
+# RESISC45 (added on 2026-12-05, brief v2 gate G3: EuroSAT is close to its ceiling once the server step is tuned).
+# 31,500 aerial images of 256 x 256 pixels in 45 classes; stored at 128 x 128 (the model resizes to 224 anyway, as it
+# does with EuroSAT's 64 x 64) to keep a worker's copy on the GPU small. Its "river" class is the one held out.
+RESISC45_COUNTS = {"train": 18900, "validation": 6300, "test": 6300}
+RESISC45_SIZE = 128
+RESISC45_CLASSES = ("airplane", "airport", "baseball_diamond", "basketball_court", "beach", "bridge", "chaparral", "church",
+                    "circular_farmland", "cloud", "commercial_area", "dense_residential", "desert", "forest", "freeway", "golf_course",
+                    "ground_track_field", "harbor", "industrial_area", "intersection", "island", "lake", "meadow", "medium_residential",
+                    "mobile_home_park", "mountain", "overpass", "palace", "parking_lot", "railway", "railway_station",
+                    "rectangular_farmland", "river", "roundabout", "runway", "sea_ice", "ship", "snowberg", "sparse_residential",
+                    "stadium", "storage_tank", "tennis_court", "terrace", "thermal_power_station", "wetland")
+ZONLY_CLASSES = {"eurosat": ZONLY_CLASS, "resisc45": RESISC45_CLASSES.index("river")}
 T1_EVAL_SUBSET = 4000         # HumAID curves use a fixed subset of the test split of this size
 VERBALIZER_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 MANIFEST_SCHEMA = 2           # layout of the partition file; a file of another layout is refused, not silently rebuilt
@@ -220,9 +232,49 @@ def write_eurosat(root, arrays, meta):
                                     "image_shape": list(arrays["train"][0].shape[1:])})
 
 
+def download_resisc45(cache_dir, local_files_only=False):
+    """Decode the three parquet files of the pinned revision into uint8 arrays ``N x 128 x 128 x 3`` (bilinear)."""
+    import pyarrow.parquet as parquet
+    from huggingface_hub import hf_hub_download
+    from PIL import Image
+
+    identifier, revision = SOURCES["resisc45"]
+    arrays = {}
+    for split in SPLITS:
+        path = hf_hub_download(identifier, f"data/{split}-00000-of-00001.parquet", repo_type="dataset", revision=revision,
+                               cache_dir=cache_dir, local_files_only=local_files_only)
+        table = parquet.read_table(path, columns=["image", "label"]).to_pydict()
+        images = np.stack([np.asarray(Image.open(io.BytesIO(item["bytes"])).convert("RGB").resize((RESISC45_SIZE, RESISC45_SIZE), Image.BILINEAR),
+                                      dtype=np.uint8) for item in table["image"]])
+        arrays[split] = (images, np.asarray(table["label"], dtype=np.int64))
+        assert images.shape == (RESISC45_COUNTS[split], RESISC45_SIZE, RESISC45_SIZE, 3), images.shape
+    return arrays, {"source": identifier, "revision": revision, "classes": list(RESISC45_CLASSES), "stored_size": RESISC45_SIZE}
+
+
+def load_resisc45(cache_dir, tiny=False, local_files_only=False):
+    """RESISC45 in the form ``load_eurosat`` returns. The tiny assets have no RESISC45: a tiny run uses EuroSAT's."""
+    if tiny:
+        return load_eurosat(cache_dir, tiny=True, local_files_only=local_files_only)
+    root = data_dir(cache_dir, "resisc45")
+    if not (root / "meta.json").exists():
+        arrays, meta = download_resisc45(cache_dir, local_files_only)
+        write_eurosat(root, arrays, meta)
+    meta = json.loads((root / "meta.json").read_text())
+    arrays = {}
+    for split in SPLITS:
+        with np.load(root / f"{split}.npz") as stored:
+            arrays[split] = (stored["images"], stored["labels"])
+    if eurosat_hash(arrays, meta["classes"]) != meta["sha256"]:
+        raise ValueError(f"{root} does not match its recorded hash")
+    data = {"classes": meta["classes"], "meta": meta}
+    for split in SPLITS:
+        data[split] = {"images": arrays[split][0], "labels": arrays[split][1].tolist()}
+    return data
+
+
 def load_task_data(cfg):
     """The raw data of the configuration's task."""
-    loader = load_humaid if cfg.spec.dataset == "humaid" else load_eurosat
+    loader = {"humaid": load_humaid, "eurosat": load_eurosat, "resisc45": load_resisc45}[cfg.spec.dataset]
     return loader(cfg.cache_dir, tiny=cfg.tiny, local_files_only=cfg.local_files_only)
 
 
@@ -335,14 +387,14 @@ def humaid_planes(labels, events, usable, planes, per_plane_count, seed):
     return chosen, summary, rest[cursor:].tolist()
 
 
-def eurosat_planes(labels, usable, classes, planes, per_plane_count, seed):
-    """Level one for EuroSAT. Planes take their examples in order, each by a class prior from Dirichlet(0.5) over
-    the classes present; a class that runs out is made up from the others."""
-    pools = _class_pools(usable, labels, classes, (seed, "sat-partition", "eurosat", "pool"))
+def eurosat_planes(labels, usable, classes, planes, per_plane_count, seed, dataset="eurosat"):
+    """Level one for an image dataset (EuroSAT, RESISC45). Planes take their examples in order, each by a class prior
+    from Dirichlet(0.5) over the classes present; a class that runs out is made up from the others."""
+    pools = _class_pools(usable, labels, classes, (seed, "sat-partition", dataset, "pool"))
     stock = np.array([len(pool) for pool in pools])
     cursor, chosen, summary = np.zeros(classes, dtype=np.int64), [], []
     for plane in range(planes):
-        prior = dirichlet(_rng(seed, "sat-partition", "eurosat", "prior", plane), PLANE_ALPHA * (stock > 0))
+        prior = dirichlet(_rng(seed, "sat-partition", dataset, "prior", plane), PLANE_ALPHA * (stock > 0))
         counts = allocate_counts(prior, per_plane_count, stock - cursor)
         chosen.append(_take(pools, cursor, counts))
         summary.append({"plane": plane, "class_prior": prior.tolist()})
@@ -367,10 +419,13 @@ def build_manifest(task, data, seed, variant="base", planes=12, per_plane=10):
             held_out["test_indices"] = np.flatnonzero(np.isin(np.asarray(data["test"]["events"]), names)).tolist()
             held_out["validation_indices"] = np.flatnonzero(np.isin(np.asarray(data["validation"]["events"]), names)).tolist()
         else:
-            held = labels == ZONLY_CLASS
-            held_out = {"kind": "class", "ids": [ZONLY_CLASS], "names": [data["classes"][ZONLY_CLASS]]}
-            held_out["test_indices"] = np.flatnonzero(np.asarray(data["test"]["labels"]) == ZONLY_CLASS).tolist()
-            held_out["validation_indices"] = np.flatnonzero(np.asarray(data["validation"]["labels"]) == ZONLY_CLASS).tolist()
+            zonly_class = ZONLY_CLASSES.get(task.dataset, ZONLY_CLASS)
+            if zonly_class >= classes:   # the tiny assets stand in for RESISC45 with EuroSAT's ten classes
+                zonly_class = ZONLY_CLASS
+            held = labels == zonly_class
+            held_out = {"kind": "class", "ids": [zonly_class], "names": [data["classes"][zonly_class]]}
+            held_out["test_indices"] = np.flatnonzero(np.asarray(data["test"]["labels"]) == zonly_class).tolist()
+            held_out["validation_indices"] = np.flatnonzero(np.asarray(data["validation"]["labels"]) == zonly_class).tolist()
     per_forward = int(held.sum()) // (len(forward) * planes)       # held-out examples per forward-only satellite
     usable = np.flatnonzero(~held)
     # Every satellite holds the same number of examples: as many as the data allow once the held-out examples
@@ -379,8 +434,10 @@ def build_manifest(task, data, seed, variant="base", planes=12, per_plane=10):
     sizes = [per_satellite - (per_forward if roles.kind(slot) == "Z" else 0) for slot in range(per_plane)]
     if task.dataset == "humaid":
         chosen, summary, unused = humaid_planes(labels, np.asarray(data["train"]["events"], dtype=np.int64), usable, planes, sum(sizes), seed)
-    else:
+    elif task.dataset == "eurosat":
         chosen, summary, unused = eurosat_planes(labels, usable, classes, planes, sum(sizes), seed)
+    else:
+        chosen, summary, unused = eurosat_planes(labels, usable, classes, planes, sum(sizes), seed, dataset=task.dataset)
     held_order = np.flatnonzero(held)
     held_order = held_order[_rng(seed, "sat-partition", task.dataset, "held-out").permutation(len(held_order))]
     satellites, dealt = [], 0

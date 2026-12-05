@@ -81,6 +81,18 @@ def deliver(trace, budget, times, decisions, backend, method, round_s):
         sent["laser" if budget.laser[edge] else "rf"] += size
         energy[sender] += budget.energy_per_byte[edge] * size
 
+    if method.exchange == "neighbour":
+        # Neighbour averaging (m3): only plane roots train; nothing goes round the ring. Every root sends its replica
+        # to the roots of the two adjacent planes, and nothing is flooded. An update finished after the deadline is
+        # not applied this round.
+        senders = {sid: decisions[sid].tau_s for sid in participants if decisions[sid].fo_bytes}
+        on_time = {sid for sid, finished in senders.items() if finished <= times.deadline_s}
+        for plane in range(roles.planes):
+            for neighbour in ((plane - 1) % roles.planes, (plane + 1) % roles.planes):
+                account(roles.root(plane), roles.root(neighbour), backend.full_bytes)
+        return Delivery(times, senders, on_time, sorted(set(senders) - on_time), set(participants), set(), [], 0.0, sent, energy,
+                        [{plane} for plane in range(roles.planes)])
+
     # First-order updates towards the plane roots.
     cut = {sid: decisions[sid].cut for sid in participants if decisions[sid].fo_bytes}
     arrival = {sid: decisions[sid].tau_s + budget.path(roles.path_to_root(sid), decisions[sid].fo_bytes) for sid in cut}

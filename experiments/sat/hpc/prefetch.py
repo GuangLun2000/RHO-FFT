@@ -36,6 +36,14 @@ def main(argv=None):
             identifier, revision = SOURCES["vit"]
             path = snapshot_download(identifier, revision=revision, cache_dir=str(cache), allow_patterns=PATTERNS)
             data = load_eurosat(cache)
+        elif task == "t3":
+            # Only the parquet files: decoding 31,500 images is CPU work, done by the first RESISC45 run of a job.
+            from huggingface_hub import hf_hub_download
+            identifier, revision = SOURCES["resisc45"]
+            for split in ("train", "validation", "test"):
+                path = hf_hub_download(identifier, f"data/{split}-00000-of-00001.parquet", repo_type="dataset", revision=revision, cache_dir=str(cache))
+                print(f"t3: {split} parquet at {path}", flush=True)
+            continue
         else:
             raise SystemExit(f"unknown task {task}")
         sizes = {split: len(data[split]["labels"]) for split in ("train", "validation", "test")}

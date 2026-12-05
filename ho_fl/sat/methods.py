@@ -51,6 +51,10 @@ far to go" needs two controls, and the class held by forward-only satellites alo
 
 Methods and controls added on 2026-12-05 (brief v2, sections 6.4 and 6.7; docs/reports/P-S4.md, section 8):
 
+    m3          neighbour averaging (DFedSat): as m2, only backbone satellites train, but nothing is summed over the
+                laser ring: every plane keeps its own replica, applies its own backbone satellite's update and then
+                averages with the replicas of the two adjacent planes (brief v2, section 6.6). Its replicas differ,
+                and an evaluation reports their mean over the planes and how far apart they are.
     m5          per-node hybrid (HDO): the dual channel of the full method, but a satellite is either first-order
                 through the whole model (backbone) or forward-only through all blocks (hybrid and forward-only
                 satellites; the head of a vision task is still trained by backpropagation).
@@ -75,7 +79,8 @@ class Method:
     cut_rule: str       # "zero": cut 0 for everyone; "depth": cut L for everyone; "table": by class and memory state;
                         # "node": 0 for backbone satellites, L for the others; "static": 0, the imaging cut, L by class
     zo: bool            # participants run the zeroth-order part below their cut
-    exchange: str       # "server": a virtual server, no network; "orbit": plane sums, laser ring, broadcast and flooding
+    exchange: str       # "server": a virtual server, no network; "orbit": plane sums, laser ring, broadcast and flooding;
+                        # "neighbour": every plane root averages its replica with those of the two adjacent planes
     feasibility: bool   # energy and memory decide whether an invited satellite can take part
     c1: bool            # orbit-aware configuration: the cut moves up the ladder when the update would be late
     c3: bool            # protection measures (their checks arrive with the faults in milestone P-S4)
@@ -107,6 +112,7 @@ METHODS = {
     "m2": Method("m2", "in-orbit first-order", "zero", False, "orbit", True, False, True),
     "m4": Method("m4", "zeroth-order flooding", "depth", True, "orbit", True, False, True),
     "m7": Method("m7", "RHO-FFT", "table", True, "orbit", True, True, True),
+    "m3": Method("m3", "neighbour averaging", "zero", False, "neighbour", True, False, True),
     "m5": Method("m5", "per-node hybrid", "node", True, "orbit", True, False, True),
     "m6": Method("m6", "RHO-FFT static", "static", True, "orbit", True, False, True),
 }

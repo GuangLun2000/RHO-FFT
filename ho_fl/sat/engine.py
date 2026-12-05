@@ -38,7 +38,7 @@ import torch
 from ..algorithms import restore
 from ..grid import git_head
 from ..io import append_jsonl, tensor_hash, write_json
-from .aggregate import Groups, advance, channel_statistics, first_order_turn, replica_difference, round_updates
+from .aggregate import Groups, advance, channel_statistics, first_order_turn, neighbour_round, replica_difference, round_updates
 from .backend import SatBackend
 from .client import probe_step, train_participation
 from .config import CLASSES
@@ -120,6 +120,8 @@ def run(cfg):
         batteries = Batteries(roles)
         initial = {name: param.detach().clone() for name, param in b.params.items()}
         groups = Groups(initial, roles.planes)
+        if method.exchange == "neighbour":   # every plane keeps a replica of its own (m3)
+            groups.split(0, [[plane] for plane in range(roles.planes)])
         cuda = torch.device(cfg.device).type == "cuda"
         config = {**cfg.to_dict(), "rounds": cfg.rounds, "method_label": method.label, "method_switches": asdict(method),
                   "task_model": b.task.model, "task_dataset": b.task.dataset, "depth": b.task.depth, "cuts": b.cuts,
@@ -207,7 +209,9 @@ def run(cfg):
             delivery = deliver(trace, budget, times, decisions, b, method, cfg.round_s)
             delivered = time.perf_counter()
             search = None
-            if method.upstream_rule:
+            if method.exchange == "neighbour":
+                updates, terms = None, neighbour_round(groups, reports, delivery, roles, cfg.server_lr)
+            elif method.upstream_rule:
                 updates, terms = round_updates(groups, reports, delivery, b.cfg)
                 groups.apply(updates, cfg.server_lr)
             else:
@@ -222,7 +226,7 @@ def run(cfg):
             for sid in participants:
                 compute[sid] = decisions[sid].energy_cmp_j
             before = [batteries.share(sid) for sid in range(roles.count)]
-            if method.exchange == "orbit":
+            if method.exchange in ("orbit", "neighbour"):
                 batteries.update(view.sun_seconds, cfg.round_s, compute + delivery.tx_energy_j)
             energy_total["compute"] += compute
             energy_total["transmit"] += delivery.tx_energy_j

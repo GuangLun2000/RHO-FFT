@@ -32,6 +32,7 @@ SOURCES = {
     "humaid": ("QCRI/HumAID-events", "2e7ea23332006f075068b90d401b178d847b447a"),
     "eurosat": ("timm/eurosat-rgb", "b4e28552cd5f3932b6abc37eb20d3e84901ad728"),
     "vit": ("google/vit-base-patch16-224-in21k", "b4569560a39a0f1af58e3ddaf17facf20ab919b0"),
+    "resisc45": ("timm/resisc45", "fe12fc5f1b7606543b0355eda392f1ddc54625c6"),
 }
 
 
@@ -59,15 +60,18 @@ class Task:
 TASKS = {
     "t1": Task("t1", "text", "qwen", "humaid", 28, (8, 16, 24, 28), 1e-5, 0.04, max_length=192),
     "t2": Task("t2", "vision", "vit", "eurosat", 12, (3, 6, 9, 12), 1e-4, 0.01),
+    # RESISC45: the harder image task of gate G3, the same model and settings as T2 (added on 2026-12-05)
+    "t3": Task("t3", "vision", "vit", "resisc45", 12, (3, 6, 9, 12), 1e-4, 0.01),
 }
 # Trainable parameters of the real models: (LoRA parameters per block, parameters of the head). A run takes its
 # sizes from the loaded model; these are for tables that are computed without loading one.
-NOMINAL_PARAMETERS = {"t1": (38912, 0), "t2": (24576, 7690)}
+NOMINAL_PARAMETERS = {"t1": (38912, 0), "t2": (24576, 7690), "t3": (24576, 34605)}
 
 # The same tasks on the synthetic assets of ``ho_fl.sat.testing``: 12-block models, so the cut table is T2's.
 TINY_TASKS = {
     "t1": Task("t1", "text", "opt", "humaid", 12, (3, 6, 9, 12), 1e-5, 0.04, max_length=32),
     "t2": Task("t2", "vision", "vit", "eurosat", 12, (3, 6, 9, 12), 1e-4, 0.01),
+    "t3": Task("t3", "vision", "vit", "resisc45", 12, (3, 6, 9, 12), 1e-4, 0.01),   # uses the tiny EuroSAT images
 }
 
 
@@ -87,7 +91,7 @@ CLASS_SPECS = {
     "Z": ClassSpec(150.0, 10.0, 0.0, 40.0, 25.0, 10.0),
 }
 
-METHODS = ("m0", "m2", "m4", "m5", "m6", "m7")   # the methods implemented so far; m1 and m3 follow
+METHODS = ("m0", "m2", "m3", "m4", "m5", "m6", "m7")   # the methods implemented so far; m1 follows
 DATA_VARIANTS = ("zonly",)           # another partition of the data (section 7.3)
 METHOD_VARIANTS = ("fo_mean", "zo_zeroed", "line", "line_b", "mom50", "mom90", "head_rows", "fo_only", "no_z", "ztop")   # methods.VARIANTS
 VARIANTS = DATA_VARIANTS + METHOD_VARIANTS            # the remaining variants of section 6.7 follow with E2

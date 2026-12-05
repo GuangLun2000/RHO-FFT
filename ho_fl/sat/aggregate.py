@@ -345,6 +345,31 @@ def advance(groups, reports, delivery, cfg, method, server_lr, probes=None, seen
 
 
 @torch.no_grad()
+def neighbour_round(groups, reports, delivery, roles, server_lr):
+    """A round of neighbour averaging (m3, brief v2 section 6.6): every plane holds a replica of its own (one group
+    per plane); a plane whose backbone satellite's update is on time applies it, then every plane takes the mean of
+    its replica and those of the two adjacent planes, all three as they were after the first step. Returns the terms
+    per group, for the diagnostics."""
+    planes, terms, stepped = groups.planes, {}, {}
+    for plane in range(planes):
+        group = groups.of_plane(plane)
+        state = groups.state(group)
+        own = [sid for sid in sorted(reports) if roles.plane(sid) == plane and sid in delivery.on_time]
+        terms[group] = [Term(sid, {name: tensor for name, tensor in reports[sid].delta.items() if block_index(name) >= reports[sid].cut}, {})
+                        for sid in own]
+        if own:
+            new = {name: tensor.clone() for name, tensor in state.items()}
+            apply(new, sum_terms(state, terms[group]), server_lr)
+            stepped[plane] = new
+        else:
+            stepped[plane] = state
+    for plane in range(planes):
+        left, mine, right = stepped[(plane - 1) % planes], stepped[plane], stepped[(plane + 1) % planes]
+        groups.place(groups.of_plane(plane), {name: (left[name] + mine[name] + right[name]) / 3 for name in mine})
+    return terms
+
+
+@torch.no_grad()
 def first_order_turn(terms, previous=None):
     """A diagnostic of how steadily the first-order updates point one way: per block the cosine between the sum of
     this round's first-order updates and the sum of the previous round's (``previous``, as this function returned
