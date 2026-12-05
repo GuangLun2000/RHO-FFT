@@ -39,6 +39,24 @@ def fake_steps5():
     return {**{key: 3.0 for key in keys}, **{("t3", config + rows): 10.0 for config in S.MAIN_T3 for rows in ("", "+hr")}}
 
 
+def fake_steps51():
+    """hpc51's inputs: the main comparison's steps by both rules (HumAID's step moved for three configurations) and the
+    seed-42 steps of the original baselines."""
+    t1 = ("revised_all", "per_node_all", "static_all", "backbone", "ideal")
+    steps = {("t3", "revised_all+hr"): 30.0, ("t2", "revised_all"): 30.0, **{("t1", config): 100.0 for config in t1}}
+    day = {("t1", config): 30.0 if config in ("revised_all", "per_node_all", "backbone") else 100.0 for config in t1}
+    table_b = {S.table_b_key(task, config, rows, gs3): 30.0 for task, config, rows, gs3, _ in S.TABLE_B}
+    return steps, day, table_b
+
+
+def fake_steps50():
+    """hpc50's inputs: hpc49's selections, two of them at the top of their grid."""
+    built = S.hpc49()
+    top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in built.tunings}
+    steps = {key: (value if key in (("t3", "full+hr"), ("t2", "zo_flood+q8")) else 30.0) for key, value in top.items()}
+    return steps, top
+
+
 @pytest.mark.parametrize("session", [S.hpc1(), S.hpc2(), S.hpc3(fake_steps()), S.hpc4(), S.hpc5(fake_steps5()), S.e3(3.0), S.hpc6(fake_steps()),
                                      S.hpc7(), S.hpc8(fake_steps5()), S.hpc9(fake_steps5()), S.e3r(30.0),
                                      S.hpc10({**fake_steps(), **fake_steps5()}), S.hpc11(fake_steps5()),
@@ -86,10 +104,11 @@ def fake_steps5():
                                               for config in ("revised_all", "per_node_all", "static_all", "backbone", "ideal")}),
                                      S.hpc47({**{key: 100.0 for key in S.UPWARD}, ("t1", "ground+3gs"): 30.0, ("t2", "ground+3gs"): 30.0}),
                                      S.hpc48({key: 100.0 for key in S.UPWARD}, {("t3", "per_node_brief+hr"): 100.0, ("t1", "zo_flood"): 300.0,
-                                                                                ("t1", "revised_all"): 100.0, ("t3", "per_node_all+hr"): 300.0})],
+                                                                                ("t1", "revised_all"): 100.0, ("t3", "per_node_all+hr"): 300.0}),
+                                     S.hpc49(), S.hpc50(*fake_steps50()), S.hpc51(*fake_steps51())],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
-                              "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48"])
+                              "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48", "hpc49", "hpc50", "hpc51"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -102,7 +121,9 @@ def test_sessions_are_well_formed(session):
         assert run.expected_minutes() > 0 and run.describe().startswith(S.TASK_NAMES[run.task])
     for tuning in session.tunings:
         steps = [step for step, _ in tuning.labels]   # a whole grid, or its continuation above the largest step (hpc47)
-        assert (steps in (list(S.STEPS), list(S.STEPS_WIDE)) or (steps == sorted(steps) and min(steps) > max(S.STEPS_WIDE)))
+        assert (steps in (list(S.STEPS), list(S.STEPS_WIDE), list(S.STEPS_LONG), list(S.STEPS_ZO_LONG))
+                or (steps == sorted(steps) and min(steps) > max(S.STEPS_WIDE)))
+        assert all(session.run(label).q == session.run(tuning.labels[0][1]).q for _, label in tuning.labels)
         assert all(label in labels for _, label in tuning.labels)
     for question in session.questions:
         assert question.pairs and all(a in labels and b in labels for a, b in question.pairs)

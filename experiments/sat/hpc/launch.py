@@ -210,6 +210,19 @@ def build_session(name, tuned_from=None):
             raise SystemExit("hpc48 reads the grids of hpc2, hpc4, hpc26, hpc28, hpc32 and hpc47: give --tuned-from <hpc2>+<hpc4>+<hpc26>+<hpc28>+<hpc32>+<hpc47 root>")
         roots = str(tuned_from).split("+")
         return S.hpc48(*R.continued_steps(roots[:5], roots[5]))
+    if name == "hpc50":
+        if not tuned_from or "+" in str(tuned_from):
+            raise SystemExit("hpc50 takes its server steps from hpc49: give --tuned-from <root of the hpc49 session>")
+        grids = S.hpc49()
+        top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in grids.tunings}
+        return S.hpc50(R.steps_from(tuned_from, grids), top)
+    if name == "hpc51":
+        if not tuned_from or "+" in str(tuned_from):
+            raise SystemExit("hpc51 reads the grids of hpc2, hpc4, hpc26, hpc28 and hpc32 and the seed-42 runs of the original baselines: "
+                             "give --tuned-from <the runs root that holds every session>")
+        root = Path(tuned_from)
+        roots = [str(root / session) for session in ("hpc2", "hpc4", "hpc26", "hpc28", "hpc32")]
+        return S.hpc51(R.steps_of_five(roots), R.steps_of_five(roots, "day"), R.steps_of_runs(root, S.table_b_sources()))
     if name == "hpc23":
         if tuned_from is None:
             raise SystemExit("hpc23 takes its server steps from hpc4 and hpc13: give --tuned-from <hpc4 root>+<hpc13 root>")

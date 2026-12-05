@@ -62,6 +62,25 @@ if [ "$SESSION" = "selfcheck" ]; then
   echo "self-check exit code: $code at $(date -Is)"
   exit $code
 fi
+# SESSION=bench measures the cost of one participation of every kind (ho_fl.sat.bench): one task per GPU, each alone
+# on its GPU, outputs under $RUN/<task>. BENCH_TASKS picks the tasks ("t1+t3"; default all three); give the job one
+# GPU and 16 cores per task.
+if [ "$SESSION" = "bench" ]; then
+  tasks=${BENCH_TASKS:-t1+t2+t3}
+  pids=() index=0
+  for task in ${tasks//+/ }; do
+    "$STAGE/env/bin/python" -m ho_fl.sat.bench --task "$task" --cache-dir "$STAGE/cache" --device "cuda:$index" \
+        --output "$RUN/$task" > "$RUN/$task.log" 2>&1 &
+    pids+=($!)
+    echo "bench of $task on GPU $index (pid $!)"
+    index=$((index + 1))
+  done
+  code=0
+  for pid in "${pids[@]}"; do wait "$pid" || code=1; done
+  for task in ${tasks//+/ }; do tail -3 "$RUN/$task.log"; done
+  echo "bench exit code: $code at $(date -Is)"
+  exit $code
+fi
 "$STAGE/env/bin/python" experiments/sat/hpc/launch.py run --session "$SESSION" --root "$RUN" --cache-dir "$STAGE/cache" \
       --gpus "${SLURM_GPUS_ON_NODE:-8}" --per-gpu "${PER_GPU:-3}" ${TUNED_FROM:+--tuned-from "$TUNED_FROM"} \
       ${PREVIOUS:+--previous-root "$PREVIOUS"} ${ONLY:+--only "${ONLY//+/,}"} \

@@ -159,6 +159,20 @@ def steps_from(root, session=None, rule="grid"):
             for step in [select(tuning, results, rule)[0]] if step is not None}
 
 
+def steps_of_runs(runs_root, sources):
+    """``{key: server step}`` of the runs that ``sources`` (``{key: label}``) names, wherever under ``runs_root`` (one
+    directory per session) they ran. A label found in two sessions with different steps is an error; a label found
+    nowhere is left out."""
+    found = {}
+    for key, label in sources.items():
+        steps = {json.loads(path.read_text())["server_lr"] for path in Path(runs_root).glob(f"*/runs/{label}/config.json")}
+        if len(steps) > 1:
+            raise ValueError(f"{label} ran with different server steps: {sorted(steps)}")
+        if steps:
+            found[key] = steps.pop()
+    return found
+
+
 def steps_of_five(roots, rule="grid"):
     """The steps of every configuration of the main comparison from the roots of hpc2, hpc4, hpc26, hpc28 and hpc32
     (a list of five), selected by ``rule`` (as in ``select``). hpc32 is built with the brief's steps of hpc26 and

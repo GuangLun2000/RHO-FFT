@@ -129,6 +129,7 @@ class Run:
     pi_ramp: float = None        # invitations from (1 - pi_ramp) to (1 + pi_ramp) times their value over the run; None keeps them
     served_periods: float = None  # time constant of the served average (orbit_avg) in orbital periods; None keeps one
     served_warm: bool = False     # the served average starts as the plain mean of the rounds so far
+    q: int = None                 # zeroth-order directions per local step; None keeps SatConfig's 2
 
     @property
     def method(self):
@@ -159,6 +160,8 @@ class Run:
             values["served_periods"] = self.served_periods
         if self.served_warm:
             values["served_warm"] = True
+        if self.q is not None:
+            values["q"] = self.q
         return values
 
     def describe(self):
@@ -183,6 +186,8 @@ class Run:
             extra.insert(0, f"提供的模型在 {self.served_periods:g} 个轨道周期上平均")
         if self.served_warm:
             extra.insert(0, "提供的平均模型从头几轮的简单平均开始（不带初始模型）")
+        if self.q is not None:
+            extra.insert(0, f"每个本地步沿 {self.q} 个随机方向做零阶估计")
         return f"{data} · {config_text(self.config, self.gs3)} · " + "，".join(extra)
 
     def resources(self):
@@ -193,6 +198,8 @@ class Run:
 
     def expected_minutes(self):
         slower = SLOWER.get(self.config, 1.0) if self.task == "t1" else 1.0
+        if self.q is not None:   # forward passes along the directions grow with q (one plus q per step)
+            slower *= (1 + self.q) / 3
         return MINUTES_PER_DAY[self.task] * self.hours / 24.0 * slower * EVALUATES_TWELVE.get(self.config, {}).get(self.task, 1.0)
 
     def group(self):
@@ -202,7 +209,7 @@ class Run:
                   + (f"+pix{self.pi_scale:g}" if self.pi_scale is not None else "")
                   + (f"+ramp{self.pi_ramp:g}" if self.pi_ramp is not None else "")
                   + (f"+sp{self.served_periods:g}" if self.served_periods is not None else "")
-                  + ("+warm" if self.served_warm else ""))
+                  + ("+warm" if self.served_warm else "") + (f"+q{self.q}" if self.q is not None else ""))
         return (self.task, config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
@@ -256,10 +263,12 @@ def tag(task, zonly=False):
     return task + ("z" if zonly else "")
 
 
-def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, seed=None, pi_b=None, prefix="", gs3=False):
+def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, seed=None, pi_b=None, prefix="", gs3=False, q=None):
     parts = [prefix + tag(task, zonly), config + ("-3gs" if gs3 else "")]
     if head_rows:
         parts.append("hr")
+    if q is not None:
+        parts.append(f"q{q}")
     if pi_b is not None:
         parts.append(f"pib{pi_b:g}")
     if server_lr is not None:
@@ -2079,8 +2088,151 @@ def hpc48(steps, continued):
              "选出的步长仍是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
     return Session("hpc48", "按节点混合原版的 RESISC45；步长往上续以后变了的配置", tuple(runs), tuple(tunings), (), notes)
 
+# --- hpc49 and hpc50: what the comparison still lacks, the evidence the cost section needs, HumAID at its day steps,
+# and the literature's baselines on the five unused seeds (2026-12-05, afternoon) ---------------------------------------
+STEPS_LONG = STEPS_WIDE + (300.0,)          # a grid made whole up front: the rule looks one step above the best
+STEPS_ZO_LONG = STEPS_LONG + (1000.0,)      # zeroth-order updates need larger steps (hpc47: 300 on HumAID)
+# The original baselines of the literature table (analysis/baselines.py) and the run of seed 42 whose server step each
+# of them keeps: (task, config, head rule, three stations, label step) -> label of that run.
+TABLE_B = (("t3", "ground", True, False, None), ("t3", "ground", True, True, None), ("t3", "per_node_brief", True, False, None),
+           ("t3", "neighbour", True, False, None), ("t3", "zo_flood", True, False, None),
+           ("t2", "ground", False, False, None), ("t2", "ground", False, True, None), ("t2", "per_node_brief", False, False, None),
+           ("t2", "neighbour", False, False, None), ("t2", "zo_flood", False, False, None), ("t2", "full", False, False, None),
+           ("t1", "ground", False, False, None), ("t1", "ground", False, True, None), ("t1", "per_node_brief", False, False, None),
+           ("t1", "neighbour", False, False, None), ("t1", "zo_flood", False, False, 300.0), ("t1", "full", False, False, None))
+NOZ_SCALE = 0.75   # 12 of about 16 participants a round are not inference-chip satellites: HO-FL's rule then divides by 12
+
+
+def table_b_key(task, config, rows, gs3):
+    return task, config + ("+hr" if rows else "") + ("+3gs" if gs3 else "")
+
+
+def table_b_sources():
+    """``{key: label}``: the seed-42 run of each original baseline, whose server step the new seeds keep."""
+    return {table_b_key(task, config, rows, gs3): run_label(task, config, head_rows=rows, server_lr=lr, seed=42, gs3=gs3)
+            for task, config, rows, gs3, lr in TABLE_B}
+
+
+def hpc49():
+    """Server-step grids (validation, 12 simulated hours, seed 42, 1 to 300; zeroth-order flooding to 1000) for the
+    cells the comparison still lacks: the brief's full method (zeroth-order part along random directions below an
+    orbit-aware cut) on RESISC45 with the head rule, the last empty cell of the literature table; HO-FL on a ground
+    server with our rule and step search on EuroSAT and HumAID, one and three stations (RESISC45 only so far, hpc26
+    and hpc42), so that "only the exchange changes" covers every task; hybrid by node as in the brief (HDO) and
+    zeroth-order flooding with q = 8 directions per step instead of 2 on RESISC45 and EuroSAT: four times the forward
+    passes, to see whether forward-only training gains from more compute. hpc50 tests at the selected steps."""
+    runs, tunings = [], []
+
+    def grid(task, config, key, *, rows=False, gs3=False, q=None, grid_steps=STEPS_LONG):
+        labels = []
+        for step in grid_steps:
+            runs.append(Run(run_label(task, config, head_rows=rows, server_lr=step, prefix="tune-", gs3=gs3, q=q), task, config,
+                            hours=TUNE_HOURS, server_lr=step, head_rows=rows, gs3=gs3, q=q))
+            labels.append((step, runs[-1].label))
+        tunings.append(Tuning(task, key, tuple(labels)))
+
+    grid("t3", "full", "full+hr", rows=True)
+    for task in ("t2", "t1"):
+        for gs3 in (False, True):
+            grid(task, "ground_line", "ground_line" + ("+3gs" if gs3 else ""), gs3=gs3)
+    for task, rows in (("t3", True), ("t2", False)):
+        tail = ("+hr" if rows else "") + "+q8"
+        grid(task, "per_node_brief", "per_node_brief" + tail, rows=rows, q=8)
+        grid(task, "zo_flood", "zo_flood" + tail, rows=rows, q=8, grid_steps=STEPS_ZO_LONG)
+    notes = ("选服务器步长：验证集，12 个仿真小时，种子 42，步长 1 到 300（纯零阶泛洪到 1000）。",
+             "RESISC45 上实现说明里的完整方法（分类头平均）；EuroSAT、HumAID 上地面服务器版 HO-FL 加我们的规则和步长搜索（1 个和 3 个地面站）；"
+             "RESISC45、EuroSAT 上 HDO 式按节点混合原版和纯零阶泛洪，每步沿 8 个方向（原来 2 个）做零阶估计。hpc50 用选出的步长测试。")
+    return Session("hpc49", "还缺的对照和每步 8 个零阶方向：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc51(steps, day_steps, table_b):
+    """(a) Without the inference-chip satellites at 0.75 times the method's step: HO-FL's rule divides by every
+    participant, so removing the 4 of about 16 that are inference chips also enlarges every block's step by about 4/3;
+    the scaled step separates their data and probes from that change (hpc42 and hpc43 changed both at once). RESISC45
+    with the head rule at the usual spread and at 0.5 and 0.1, EuroSAT, HumAID; five seeds, test, a day. (b) HumAID at
+    the steps picked by the mean over the day (hpc38): two simulated days for the configurations whose step moves, and
+    the memory ladder at spread 0.5 (hpc45 ran it at step 100, where the top rung collapsed on one seed and the rungs
+    below did not separate). (c) The original baselines of the literature table on the five unused seeds 47 to 51
+    (hpc44's), at the steps of their seed-42 runs (``table_b``), so that the literature table rests on ten seeds as
+    the main one does. ``steps``, ``day_steps``: as in hpc38; ``table_b``: ``{table_b_key: step}``."""
+    method = {"t3": ("t3", "revised_all+hr"), "t2": ("t2", "revised_all"), "t1": ("t1", "revised_all")}
+    t1 = {config: ("t1", SERVED_OF[config]) for config in ("all_avg", "per_node_all_avg", "static_all_avg", "backbone_avg", "ideal_avg")}
+    missing = sorted({key for key in method.values() if key not in steps} | {key for key in t1.values() for table in (steps, day_steps)
+                                                                             if key not in table}
+                     | {table_b_key(task, config, rows, gs3) for task, config, rows, gs3, _ in TABLE_B
+                        if table_b_key(task, config, rows, gs3) not in table_b})
+    if missing:
+        raise KeyError(f"no server step for {missing}: give the runs root that holds hpc2, hpc4, hpc26, hpc28, hpc32 and the baselines")
+    runs = []
+    for task, alphas in (("t3", (None, 0.5, 0.1)), ("t2", (None,)), ("t1", (None,))):
+        rows, step = task == "t3", NOZ_SCALE * steps[method[task]]
+        for alpha in alphas:
+            for seed in SEEDS:
+                runs.append(Run(run_label(task, "all_noz_avg", head_rows=rows, server_lr=step, seed=seed) + (f"-sa{alpha:g}" if alpha is not None else ""),
+                                task, "all_noz_avg", seed=seed, eval_split="test", head_rows=rows, satellite_alpha=alpha, server_lr=step))
+    moved = [config for config, key in t1.items() if day_steps[key] != steps[key]]
+    for config in moved:
+        for seed in SEEDS:
+            runs.append(Run(run_label("t1", config, server_lr=day_steps[t1[config]], seed=seed) + "-48h", "t1", config, seed=seed, hours=48.0,
+                            eval_split="test", server_lr=day_steps[t1[config]]))
+    rungs = ("all_hmore_avg", "all_avg", "all_hless_avg", "all_hless2_avg")
+    for config in rungs + tuple(config for config in moved if config != "all_avg"):
+        step = day_steps[t1["all_avg"]] if config in rungs else day_steps[t1[config]]
+        for seed in SEEDS:
+            runs.append(Run(run_label("t1", config, server_lr=step, seed=seed) + "-sa0.5", "t1", config, seed=seed, eval_split="test",
+                            satellite_alpha=0.5, server_lr=step))
+    for task, config, rows, gs3, lr in TABLE_B:
+        for seed in FRESH_SEEDS:
+            runs.append(Run(run_label(task, config, head_rows=rows, server_lr=lr, seed=seed, gs3=gs3), task, config, seed=seed, eval_split="test",
+                            head_rows=rows, gs3=gs3, server_lr=table_b[table_b_key(task, config, rows, gs3)]))
+    notes = ("测试集，种子 42 到 46（(c) 是 47 到 51），平均模型照常评估。",
+             "(a) 去掉推理芯片卫星、步长乘 0.75：HO-FL 的规则除以全部参与者，去掉每轮约 16 个参与者里的 4 颗推理芯片卫星，其他各块的实际步长约变成 4/3 倍；"
+             "把步长乘 0.75 抵消这一点，剩下的差就是它们的数据和测量本身。RESISC45（分类头平均；常规数据、面内差异 0.5 和 0.1）、EuroSAT、HumAID。",
+             "(b) HumAID 按全天平均选的步长：步长变了的配置跑两个仿真日；显存阶梯在面内差异 0.5 下重跑（hpc45 用的是步长 100）。",
+             "(c) 文献对照的原版方法在没用过的种子 47 到 51 上，用它们种子 42 的步长，让文献对照表也有十个种子。")
+    return Session("hpc51", "推理芯片卫星的机制、HumAID 的全天步长、文献对照的新种子", tuple(runs), (), (), notes)
+
+
+def hpc50(steps49, top49):
+    """The test runs of hpc49's grids, at the steps they selected (``steps49``: ``{(task, key): step}``; ``top49``: the
+    largest step each grid tried): the brief's full method on RESISC45 with the head rule, seeds 42 to 51 (the literature
+    table's empty cell on both seed sets); HO-FL on a ground server with our rule, search and served average on
+    EuroSAT and HumAID, one and three stations, seeds 42 to 46; hybrid by node and zeroth-order flooding with eight
+    directions on RESISC45 and EuroSAT, seeds 42 to 46. Where a selected step is the largest tried, one more grid run a
+    step above it (validation, 12 simulated hours, seed 42), as the selection rule asks."""
+    plan = (("t3", "full", "full+hr", True, False, None, SEEDS + FRESH_SEEDS),
+            ("t2", "ground_line_avg", "ground_line", False, False, None, SEEDS),
+            ("t2", "ground_line_avg", "ground_line+3gs", False, True, None, SEEDS),
+            ("t1", "ground_line_avg", "ground_line", False, False, None, SEEDS),
+            ("t1", "ground_line_avg", "ground_line+3gs", False, True, None, SEEDS),
+            ("t3", "per_node_brief", "per_node_brief+hr+q8", True, False, 8, SEEDS),
+            ("t2", "per_node_brief", "per_node_brief+q8", False, False, 8, SEEDS),
+            ("t3", "zo_flood", "zo_flood+hr+q8", True, False, 8, SEEDS),
+            ("t2", "zo_flood", "zo_flood+q8", False, False, 8, SEEDS))
+    missing = sorted((task, key) for task, _, key, *_ in plan if (task, key) not in steps49)
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give the root of hpc49")
+    runs, tunings, edge = [], [], []
+    for task, config, key, rows, gs3, q, seeds in plan:
+        for seed in seeds:
+            runs.append(Run(run_label(task, config, head_rows=rows, seed=seed, gs3=gs3, q=q), task, config, seed=seed, eval_split="test",
+                            head_rows=rows, gs3=gs3, q=q, server_lr=steps49[task, key]))
+        if steps49[task, key] == top49[task, key]:
+            step = NEXT_STEP[top49[task, key]]
+            tuned = "ground_line" if config == "ground_line_avg" else config   # its grid ran without the served average
+            runs.append(Run(run_label(task, tuned, head_rows=rows, server_lr=step, prefix="tune-", gs3=gs3, q=q), task, tuned,
+                            hours=TUNE_HOURS, server_lr=step, head_rows=rows, gs3=gs3, q=q))
+            tunings.append(Tuning(task, key, ((step, runs[-1].label),)))
+            edge.append(f"{task} {key}: {top49[task, key]:g} -> {step:g}")
+    notes = ("测试集，24 个仿真小时，常规数据，用 hpc49 选出的步长：RESISC45 上实现说明里的完整方法（分类头平均，种子 42 到 51）；"
+             "EuroSAT、HumAID 上地面服务器版 HO-FL 加我们的规则、步长搜索和平均模型（1 个和 3 个地面站，种子 42 到 46）；"
+             "RESISC45、EuroSAT 上每步 8 个零阶方向的按节点混合原版和纯零阶泛洪（种子 42 到 46）。",
+             "选出的步长是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
+    return Session("hpc50", "hpc49 选出步长的测试", tuple(runs), tuple(tunings), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
-            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48}
+            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51}
