@@ -1989,8 +1989,83 @@ def hpc46(steps, day_steps):
              "差异 0.1 时，我们的方法在结束时领先按节点混合、静态分界、只让强星训练（平均模型）。")
     return Session("hpc46", "HumAID 按全天平均选步长，在没用过的种子上复核", tuple(runs), (), (), notes)
 
+
+# --- hpc47 and hpc48: the baseline types not run yet, and the step grid continued upwards (2026-12-05) -----------------
+# Already run with seeds 42 to 46 (replica): ground-server HO-FL with one station (all tasks) and three (EuroSAT, three
+# seeds; RESISC45), zeroth-order flooding, hybrid by node as in the brief (HumAID, EuroSAT), neighbour averaging, the
+# backbone. Missing: HO-FL with three stations on HumAID and two seeds on EuroSAT, hybrid by node as in the brief on
+# RESISC45, and the continuation of the grid where a configuration's best step is the largest one tried (100).
+UPWARD = (("t1", "revised_all"), ("t1", "per_node_all"), ("t1", "backbone"), ("t3", "per_node_all+hr"), ("t1", "zo_flood"),
+          ("t2", "zo_flood"), ("t3", "zo_flood+hr"), ("t1", "per_node_brief"), ("t1", "neighbour"))
+UPWARD_STEPS = {"zo_flood": (300.0, 1000.0)}   # zeroth-order updates are small along any useful direction: two steps up
+TEST_OF = {"revised_all": "all_avg", "per_node_all": "per_node_all_avg", "backbone": "backbone_avg"}   # how the main table runs them
+
+
+def hpc47(steps):
+    """(a) The grid continued upwards (validation, 12 simulated hours, seed 42) for every configuration of the
+    comparison whose best step by the last three evaluations is the largest one tried, 100 (``UPWARD``): the selection
+    rule counts the next larger step while the largest is best, and the grid stopped at 100. 300 for each (zeroth-order
+    flooding also 1000). (b) The grid of hybrid by node as in the brief on RESISC45 with the head rule (1 to 100), the
+    one original baseline without a RESISC45 step. (c) Ground-server HO-FL with three stations: HumAID, seeds 42 to 46,
+    and EuroSAT, seeds 45 and 46 (42 to 44 in hpc5), at the steps of hpc4. ``steps``: as in hpc44 (``steps_of_five``)."""
+    missing = sorted((set(UPWARD) | {("t1", "ground+3gs"), ("t2", "ground+3gs")}) - set(steps))
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give the roots of hpc2, hpc4, hpc26, hpc28 and hpc32")
+    runs, tunings = [], []
+    for task, key in UPWARD:
+        if steps[task, key] != max(STEPS_WIDE):
+            continue
+        config, rows = key.replace("+hr", ""), key.endswith("+hr")
+        labels = []
+        for step in UPWARD_STEPS.get(config, (300.0,)):
+            runs.append(Run(run_label(task, config, head_rows=rows, server_lr=step, prefix="tune-"), task, config, hours=TUNE_HOURS,
+                            server_lr=step, head_rows=rows))
+            labels.append((step, runs[-1].label))
+        tunings.append(Tuning(task, key, tuple(labels)))
+    labels = []
+    for step in STEPS_WIDE:
+        runs.append(Run(run_label("t3", "per_node_brief", head_rows=True, server_lr=step, prefix="tune-"), "t3", "per_node_brief",
+                        hours=TUNE_HOURS, server_lr=step, head_rows=True))
+        labels.append((step, runs[-1].label))
+    tunings.append(Tuning("t3", "per_node_brief+hr", tuple(labels)))
+    for task, seeds in (("t1", SEEDS), ("t2", SEEDS[3:])):
+        for seed in seeds:
+            runs.append(Run(run_label(task, "ground", seed=seed, gs3=True), task, "ground", seed=seed, eval_split="test", gs3=True,
+                            server_lr=steps[task, "ground+3gs"]))
+    notes = ("没有重复已经跑过的对照：HO-FL 原版 1 个地面站（三个任务）、纯零阶泛洪、按节点混合原版（HumAID、EuroSAT）、只和相邻轨道面平均、只让强星训练都已经有种子 42 到 46。",
+             "(a) 网格往上续：最后三次评估最好的步长是网格里最大的 100 时，选步长的规则要接着看下一档。验证集、12 个仿真小时、种子 42，300（纯零阶泛洪另加 1000）。",
+             "(b) 按节点混合原版在 RESISC45（分类头平均）上选步长，1 到 100。(c) HO-FL 原版 3 个地面站：HumAID 种子 42 到 46，EuroSAT 种子 45、46（42 到 44 在 hpc5）。",
+             "hpc48 用 (a)(b) 选出的步长跑测试：只有步长变了的配置才重跑。")
+    return Session("hpc47", "还没跑过的对照；网格往上续一档", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc48(steps, continued):
+    """The test runs that hpc47's grids call for, seeds 42 to 46, a day: hybrid by node as in the brief on RESISC45
+    (head rule) at its selected step, and every configuration of ``UPWARD`` whose step moves above 100 once the grid
+    is continued (``continued``: the selection over the old grid and hpc47's steps together), at its new step. Labels
+    carry the step when it differs from the main table's. ``steps``: as in hpc44."""
+    if ("t3", "per_node_brief+hr") not in continued:
+        raise KeyError("no selected server step for ('t3', 'per_node_brief+hr'): give the root of hpc47")
+    runs = []
+    for seed in SEEDS:
+        runs.append(Run(run_label("t3", "per_node_brief", head_rows=True, seed=seed), "t3", "per_node_brief", seed=seed, eval_split="test",
+                        head_rows=True, server_lr=continued["t3", "per_node_brief+hr"]))
+    moved = []
+    for task, key in UPWARD:
+        if (task, key) not in continued or continued[task, key] == steps[task, key]:
+            continue
+        config, rows = TEST_OF.get(key.replace("+hr", ""), key.replace("+hr", "")), key.endswith("+hr")
+        moved.append(f"{task} {key}: {steps[task, key]:g} -> {continued[task, key]:g}")
+        for seed in SEEDS:
+            runs.append(Run(run_label(task, config, head_rows=rows, server_lr=continued[task, key], seed=seed), task, config, seed=seed,
+                            eval_split="test", head_rows=rows, server_lr=continued[task, key]))
+    notes = ("测试集，24 个仿真小时，常规数据，种子 42 到 46。",
+             "按节点混合原版在 RESISC45（分类头平均）上，用 hpc47 选出的步长。",
+             "网格往上续以后步长变了的配置：" + ("；".join(moved) if moved else "没有（往上一档都不更好，原来的步长不变）") + "。")
+    return Session("hpc48", "按节点混合原版的 RESISC45；步长往上续以后变了的配置", tuple(runs), (), (), notes)
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
-            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46}
+            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48}

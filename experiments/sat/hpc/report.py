@@ -169,6 +169,32 @@ def steps_of_five(roots, rule="grid"):
             **steps_from(roots[3], S.hpc28(), rule), **steps_from(roots[4], built, rule)}
 
 
+
+def continued_steps(roots, root47, rule="grid"):
+    """``(steps, continued)``: the steps of the main comparison from the roots of hpc2, hpc4, hpc26, hpc28 and hpc32
+    (as ``steps_of_five``), and for every configuration hpc47 tunes, the step selected over its old grid and hpc47's
+    steps together (``root47``: the root of hpc47). ``rule``: as in ``select``."""
+    method, baselines = steps_from(roots[2], S.hpc26()), steps_from(roots[3], S.hpc28())
+    old = {}
+    for root, session in zip(roots, (S.hpc2(), S.hpc4(), S.hpc26(), S.hpc28(), S.hpc32({**method, **baselines}))):
+        results = {run.label: read_run(root, run) for run in session.runs}
+        for tuning in session.tunings:
+            old[tuning.task, tuning.config] = (tuning, results)
+    steps = {key: step for key, (tuning, results) in old.items() for step in [select(tuning, results, rule)[0]] if step is not None}
+    session = S.hpc47(steps)
+    results = {run.label: read_run(root47, run) for run in session.runs}
+    continued = {}
+    for tuning in session.tunings:
+        labels, merged = tuning.labels, dict(results)
+        if (tuning.task, tuning.config) in old:
+            before, theirs = old[tuning.task, tuning.config]
+            labels = tuple(sorted(before.labels + tuning.labels))
+            merged.update(theirs)
+        step = select(S.Tuning(tuning.task, tuning.config, labels), merged, rule)[0]
+        if step is not None:
+            continued[tuning.task, tuning.config] = step
+    return steps, continued
+
 def previous_runs(session, root, previous_root):
     """The runs of the session that repeat an earlier run (``Session.previous``) next to that run: end accuracy,
     mean of the last three evaluations, the largest difference over the evaluations, and whether the final
@@ -580,6 +606,11 @@ def main(argv=None):
     elif args.session == "hpc46":
         roots = str(args.tuned_from).split("+")
         session = S.hpc46(steps_of_five(roots), steps_of_five(roots, "day"))
+    elif args.session == "hpc47":
+        session = S.hpc47(steps_of_five(str(args.tuned_from).split("+")))
+    elif args.session == "hpc48":
+        roots = str(args.tuned_from).split("+")
+        session = S.hpc48(*continued_steps(roots[:5], roots[5]))
     elif args.session == "hpc23":
         first, second = str(args.tuned_from).split("+")
         session = S.hpc23({**steps_from(first, S.hpc4()), **steps_from(second, S.hpc13())})

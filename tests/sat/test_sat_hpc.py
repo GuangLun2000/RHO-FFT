@@ -83,10 +83,13 @@ def fake_steps5():
                                      S.hpc45({("t2", "revised_all"): 30.0, ("t1", "revised_all"): 100.0}),
                                      S.hpc46({("t1", config): 100.0 for config in ("revised_all", "per_node_all", "static_all", "backbone", "ideal")},
                                              {("t1", config): 30.0 if config in ("revised_all", "per_node_all", "backbone") else 100.0
-                                              for config in ("revised_all", "per_node_all", "static_all", "backbone", "ideal")})],
+                                              for config in ("revised_all", "per_node_all", "static_all", "backbone", "ideal")}),
+                                     S.hpc47({**{key: 100.0 for key in S.UPWARD}, ("t1", "ground+3gs"): 30.0, ("t2", "ground+3gs"): 30.0}),
+                                     S.hpc48({key: 100.0 for key in S.UPWARD}, {("t3", "per_node_brief+hr"): 30.0, ("t1", "zo_flood"): 300.0,
+                                                                                ("t1", "revised_all"): 100.0, ("t3", "per_node_all+hr"): 300.0})],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
-                              "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46"])
+                              "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -98,7 +101,9 @@ def test_sessions_are_well_formed(session):
         assert cfg.pi_ramp == (run.pi_ramp or 0.0) and cfg.served_periods == (run.served_periods or 1.0) and cfg.served_warm == run.served_warm
         assert run.expected_minutes() > 0 and run.describe().startswith(S.TASK_NAMES[run.task])
     for tuning in session.tunings:
-        assert [step for step, _ in tuning.labels] in (list(S.STEPS), list(S.STEPS_WIDE)) and all(label in labels for _, label in tuning.labels)
+        steps = [step for step, _ in tuning.labels]   # a whole grid, or its continuation above the largest step (hpc47)
+        assert (steps in (list(S.STEPS), list(S.STEPS_WIDE)) or (steps == sorted(steps) and min(steps) > max(S.STEPS_WIDE)))
+        assert all(label in labels for _, label in tuning.labels)
     for question in session.questions:
         assert question.pairs and all(a in labels and b in labels for a, b in question.pairs)
     for item in session.contrasts:
