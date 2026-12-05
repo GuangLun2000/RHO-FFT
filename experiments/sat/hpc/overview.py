@@ -440,6 +440,116 @@ def long_figure(plt, found, out):
     return summary
 
 
+def headline_figure(plt, found, out):
+    """One page for the summary: (a) the paired gain of the revised method over the backbone-only method per task
+    (main table, five seeds), (b) RESISC45 accuracy against the within-plane spread, (c) against scarce backbone
+    satellites (baselines also at their re-selected steps), (d) the revised method against the other ways of
+    aggregating without a ground server's help or with it (RESISC45 with the head rule, five seeds)."""
+    table = merged_main(found)
+    _, contrasts = main_rows(table)
+    gains = []
+    for task, rule, name in (("t2", False, "EuroSAT"), ("t1", False, "HumAID"), ("t3", False, "RESISC45"), ("t3", True, "RESISC45\n(head rows)")):
+        item = next((c for c in contrasts if c["task"] == task and c["head_rows"] == rule and c["ours"] == "revised" and c["other"] == "backbone"), None)
+        if item and item["n"]:
+            gains.append((name, 100 * item["mean"], 100 * (item["se"] or 0.0), item["holds"]))
+    if not gains:
+        return None
+    figure, axes = plt.subplots(1, 4, figsize=(18.0, 3.9))
+    axis = axes[0]
+    axis.bar(range(len(gains)), [g for _, g, _, _ in gains], yerr=[2 * e for _, _, e, _ in gains], color=["#6a4ce2" if h else "#b9b0f0" for *_, h in gains],
+             capsize=3)
+    for index, (_, gain, _, holds) in enumerate(gains):
+        axis.text(index, gain + 0.6, f"{gain:+.1f}{'' if holds else ' (n.s.)'}", ha="center", fontsize=8)
+    axis.axhline(0, color="#444444", linewidth=0.8)
+    axis.set_xticks(range(len(gains)))
+    axis.set_xticklabels([name for name, *_ in gains], fontsize=8)
+    axis.set_ylabel("Revised minus backbone-only (points)")
+    axis.set_title("(a) Gain grows with task difficulty (5 seeds, ±2 SE)", fontsize=9)
+    summary = {"gain_by_task": {name.replace("\n", " "): {"mean": gain, "se": se, "holds": holds} for name, gain, se, holds in gains}}
+    # (b) within-plane spread, RESISC45 with the head rule
+    alpha_runs = {}
+    for name in ("hpc9", "hpc11", "hpc16", "hpc17", "hpc18"):
+        if name not in found:
+            continue
+        session, data = found[name]
+        for run in session.runs:
+            result = data["runs"].get(run.label)
+            if run.task == "t3" and run.head_rows and run.satellite_alpha and R.usable(result) and run.hours == 24.0:
+                alpha_runs.setdefault((run.config, run.satellite_alpha), {})[run.seed] = result["final"]
+    for (task, config, rule), entry in table.items():
+        if task == "t3" and rule and any(key[0] == config for key in alpha_runs):
+            alpha_runs[config, 5.0] = {seed: result["final"] for seed, result in entry["seeds"].items() if seed in (42, 43, 44)}
+    axis = axes[1]
+    summary["alpha"] = {}
+    for config in ("ideal", "revised", "per_node", "backbone"):
+        points = sorted((alpha, values) for (c, alpha), values in alpha_runs.items() if c == config and values)
+        if len(points) < 2:
+            continue
+        colour, marker, style = COLOURS[config]
+        means = [100 * statistics.mean(values.values()) for _, values in points]
+        axis.plot([alpha for alpha, _ in points], means, color=colour, marker=marker, linestyle=style, linewidth=2.0 if config == "revised" else 1.2, label=SHORT[config])
+        summary["alpha"][config] = {f"{alpha:g}": mean for (alpha, _), mean in zip(points, means)}
+    axis.set_xscale("log")
+    axis.set_xlabel("Within-plane concentration α (small: weak satellites hold other classes)", fontsize=8)
+    axis.set_ylabel("Test accuracy after a day (%)")
+    axis.set_title("(b) RESISC45: the more the weak satellites' data differ", fontsize=9)
+    axis.legend(fontsize=7)
+    # (c) scarce backbone satellites, RESISC45 without the head rule
+    usual = day_runs(found, lambda run: None if run.zonly or run.head_rows or run.task != "t3" else (run.config, run.pi_b if run.pi_b is not None else 0.5))
+    retuned = {}
+    if "hpc14" in found:
+        session, data = found["hpc14"]
+        for run in session.runs:
+            result = data["runs"].get(run.label)
+            if R.usable(result):
+                retuned.setdefault((run.config, run.pi_b), {})[run.seed] = result
+    axis = axes[2]
+    summary["scarcity"] = {}
+    for config in ("ideal", "revised", "per_node", "backbone"):
+        points = {pi: seeds for (c, pi), seeds in usual.items() if c == config}
+        if config in ("per_node", "backbone"):   # the baselines at the step re-selected for the scarce settings
+            points.update({pi: seeds for (c, pi), seeds in retuned.items() if c == config})
+        points = sorted(points.items())
+        if len(points) < 2:
+            continue
+        colour, marker, style = COLOURS[config]
+        means = [100 * statistics.mean(result["final"] for result in seeds.values()) for _, seeds in points]
+        axis.plot([pi for pi, _ in points], means, color=colour, marker=marker, linestyle=style, linewidth=2.0 if config == "revised" else 1.2,
+                  label=SHORT[config] + (" (step re-selected at 0.1, 0.05)" if config in ("per_node", "backbone") and retuned else ""))
+        summary["scarcity"][config] = {f"{pi:g}": mean for (pi, _), mean in zip(points, means)}
+    axis.set_xscale("log")
+    axis.set_xticks([0.05, 0.1, 0.25, 0.5])
+    axis.set_xticklabels(["0.05", "0.1", "0.25", "0.5"])
+    axis.set_xlabel("Invitation probability of backbone satellites", fontsize=8)
+    axis.set_ylabel("Test accuracy after a day (%)")
+    axis.set_title("(c) RESISC45: when backbone satellites are scarce", fontsize=9)
+    axis.legend(fontsize=7)
+    # (d) ways of aggregating, RESISC45 with the head rule
+    axis = axes[3]
+    rows = []
+    for config in ("ideal", "revised", "ground+3gs", "ground", "per_node", "backbone", "neighbour"):
+        entry = table.get(("t3", config, True)) or (table.get(("t3", config, False)) if config == "neighbour" else None)
+        if entry and len(entry["seeds"]) >= 2:
+            values = [100 * result["final"] for result in entry["seeds"].values()]
+            rows.append((config, statistics.mean(values), statistics.stdev(values)))
+    rows.sort(key=lambda row: row[1])
+    for index, (config, mean, sd) in enumerate(rows):
+        colour = COLOURS.get(config.split("+")[0], ("#444444",))[0]
+        axis.barh(index, mean, xerr=sd, color=colour, alpha=0.9, capsize=2)
+        axis.text(mean + sd + 0.6, index, f"{mean:.1f}", va="center", fontsize=7)
+    names = {"ground": "Ground server, 1 station (HO-FL)", "ground+3gs": "Ground server, 3 stations"}
+    axis.set_yticks(range(len(rows)))
+    axis.set_yticklabels([names.get(config, SHORT.get(config, config)) for config, _, _ in rows], fontsize=7)
+    axis.set_xlim(max(0, min(mean for _, mean, _ in rows) - 10), 100)
+    axis.set_xlabel("Test accuracy after a day (%)")
+    axis.set_title("(d) RESISC45, head rows: other ways to aggregate", fontsize=9)
+    summary["aggregation"] = {config: mean for config, mean, _ in rows}
+    figure.tight_layout()
+    figure.savefig(out / "headline.png", dpi=150)
+    plt.close(figure)
+    return summary
+
+
 def day_runs(found, keep):
     """``{key: {seed: result}}`` over the one-day test-split runs of hpc3, hpc5 and hpc8 that ``keep(run)`` maps to
     a key (``None``: left out)."""
@@ -747,6 +857,7 @@ def main(argv=None):
                           ("held_out", lambda: held_figure(plt, found, out)), ("regime", lambda: regime_figure(plt, found, out)), ("faults", lambda: fault_figure(plt, found, out)),
                           ("faults_t3", lambda: fault_figure(plt, found, out, "e3r", "faults_t3.png")),
                           ("two_days", lambda: long_figure(plt, found, out)),
+                          ("headline", lambda: headline_figure(plt, found, out)),
                           ("topology", lambda: topology_figure(plt, args.results, out))):
         summary[name] = builder()
         print(f"{name}: {'drawn' if summary[name] else 'no data yet'}")
