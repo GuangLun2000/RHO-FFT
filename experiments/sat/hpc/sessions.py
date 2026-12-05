@@ -2951,6 +2951,32 @@ def hpc75(steps):
     return Session("hpc75", "每个轨道面里 GPU 卫星和推理芯片卫星的比例", tuple(runs), (), (), notes)
 
 
+# --- hpc76: much slower on-board chips (2026-12-05, evening, exploratory) ----------------------------------------------
+SLOW_CHIPS = (0.2, 0.1, 0.05)   # where a participation stops fitting in the round: HumAID's forward-only one takes 450,
+                                # 900 and 1800 s in sunlight against a 480 s deadline (90 s at the default speed)
+
+
+def hpc76(steps):
+    """Where on-board compute starts to matter (exploratory, hpc72's follow-up): hpc72 found that from half to ten
+    times the default speed not one participation changes (the deadline and the batteries never bind), so this
+    session goes down to a fifth, a tenth and a twentieth of the default speed of the GPU and inference-chip
+    satellites. HumAID's forward-only participation then takes 450, 900 and 1800 s in sunlight against the 480 s
+    deadline, a GPU satellite's up to 1170 s in eclipse; the vision tasks reach the deadline only at a twentieth.
+    The same configurations, steps, tasks and seeds as hpc72 (``steps`` as for hpc72)."""
+    keys = [(task, model_key(tuned, task == "t3")) for task in CHIP_TASKS for tuned, _ in CHIP_CONFIGS]
+    missing = sorted(key for key in keys if key not in steps)
+    if missing:
+        raise KeyError(f"no server step for {missing}: give the main comparison's steps")
+    runs = [Run(run_label(task, config, head_rows=task == "t3", seed=seed, chip=speed), task, config, seed=seed, eval_split="test",
+                head_rows=task == "t3", server_lr=steps[task, model_key(tuned, task == "t3")], chip_speed=speed)
+            for task in CHIP_TASKS for tuned, config in CHIP_CONFIGS for speed in SLOW_CHIPS for seed in SEEDS]
+    notes = ("探索，hpc72 的后续：算力从 0.5 倍到 10 倍，没有一次参与发生变化（截止时间和电量都没卡住），所以这里把 GPU 卫星和推理芯片卫星的算力降到原来的五分之一、"
+             "十分之一、二十分之一，找算力从哪里开始起作用。HumAID 上推理芯片卫星一次参与在日照下要 450、900、1800 秒（截止时间 480 秒，原来 90 秒），"
+             "GPU 卫星在地影里最长要 1170 秒；视觉任务要到二十分之一才碰到截止时间。",
+             "配置、步长、任务、种子和 hpc72 相同。")
+    return Session("hpc76", "星上算力慢很多", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
@@ -2958,4 +2984,4 @@ SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
             "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58,
             "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63, "hpc64": hpc64, "hpc65": hpc65, "hpc66": hpc66, "hpc67": hpc67,
-            "hpc68": hpc68, "hpc69": hpc69, "hpc70": hpc70, "hpc71": hpc71, "hpc72": hpc72, "hpc73": hpc73, "hpc74": hpc74, "hpc75": hpc75}
+            "hpc68": hpc68, "hpc69": hpc69, "hpc70": hpc70, "hpc71": hpc71, "hpc72": hpc72, "hpc73": hpc73, "hpc74": hpc74, "hpc75": hpc75, "hpc76": hpc76}

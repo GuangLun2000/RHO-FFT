@@ -157,12 +157,12 @@ def fake_steps55():
                                      S.hpc56(fake_steps51()[0]), S.hpc57(), S.hpc58(*fake_steps58()),
                                      S.SESSIONS["hpc59"](*fake_steps53()), S.SESSIONS["hpc60"](*fake_steps55()), S.hpc61(), S.hpc62(), S.hpc63(*fake_steps63()), S.hpc64(), S.hpc65(*fake_steps65()), S.hpc66(), S.hpc67({("t4", "all_avg"): 55.0, ("t4", "all_nosearch_avg"): 100.0}),
                                      S.hpc68(), S.hpc69(*fake_steps_from(S.hpc68(), ("t6", "ideal+hr"))), S.hpc70(),
-                                     S.hpc71(*fake_steps_from(S.hpc70(), ("t2", S.small_key("ground", False)))), S.hpc72(fake_chip_steps()), S.hpc73(fake_chip_steps()), S.hpc74(fake_chip_steps()), S.hpc75(fake_chip_steps())],
+                                     S.hpc71(*fake_steps_from(S.hpc70(), ("t2", S.small_key("ground", False)))), S.hpc72(fake_chip_steps()), S.hpc73(fake_chip_steps()), S.hpc74(fake_chip_steps()), S.hpc75(fake_chip_steps()), S.hpc76(fake_chip_steps())],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
                               "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48", "hpc49", "hpc50", "hpc51",
                               "hpc52", "hpc53", "hpc54", "hpc55", "hpc56", "hpc57", "hpc58", "hpc59", "hpc60", "hpc61", "hpc62", "hpc63", "hpc64", "hpc65", "hpc66", "hpc67",
-                              "hpc68", "hpc69", "hpc70", "hpc71", "hpc72", "hpc73", "hpc74", "hpc75"])
+                              "hpc68", "hpc69", "hpc70", "hpc71", "hpc72", "hpc73", "hpc74", "hpc75", "hpc76"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -678,3 +678,6 @@ def test_the_mix_of_hardware_is_a_switch_of_its_own():
     mixes = S.hpc75(fake_chip_steps())
     assert len(mixes.runs) == 3 * len(S.CHIP_CONFIGS) * len(S.GPU_COUNTS) * 5
     assert "t3-all_avg-hr-gpu7-s46" in {run.label for run in mixes.runs} and 4 not in S.GPU_COUNTS
+    slow = S.hpc76(fake_chip_steps())
+    assert len(slow.runs) == 3 * len(S.CHIP_CONFIGS) * len(S.SLOW_CHIPS) * 5 and "t1-static_all_avg-chip0.05-s43" in {run.label for run in slow.runs}
+    assert not {run.label for run in slow.runs} & {run.label for run in S.hpc72(fake_chip_steps()).runs}
