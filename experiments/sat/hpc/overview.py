@@ -23,7 +23,7 @@ COLOURS = {"ideal": ("#f47230", "s", "-"), "backbone": ("#00b894", "^", "-"), "b
            "zo_flood": ("#f2a600", "D", "-"), "full": ("#257de0", "o", "-"), "revised": ("#6a4ce2", "X", "-"),
            "revised_nosearch": ("#6a4ce2", "X", ":"), "revised_fixed90": ("#ee7fac", "v", "--"), "fo_only": ("#9b59b6", "x", ":"),
            "revised_noz": ("#34495e", "1", ":"), "per_node_brief": ("#ec4647", "*", "--"), "per_node": ("#ec4647", "*", "-"),
-           "static": ("#16a085", "h", "-"), "static_nosearch": ("#16a085", "h", ":"), "revised_ztop": ("#8e44ad", "8", "-."),
+           "static": ("#9a8700", "h", "-"), "static_nosearch": ("#9a8700", "h", ":"), "revised_ztop": ("#8e44ad", "8", "-."),
            "ground": ("#666666", "H", "-"), "ground_fill": ("#999999", "H", "--"), "neighbour": ("#8c564b", "d", "-"),
            "revised_restart90": ("#c0392b", "P", "-")}
 SHORT = {"ideal": "Ideal centralised", "backbone": "Backbone only", "backbone_mom90": "Backbone only + momentum 0.9", "zo_flood": "ZO flooding",
@@ -365,60 +365,35 @@ def cost_figure(plt, found, out):
 
 
 def curve_figure(plt, found, out):
-    if "hpc3" not in found:
+    """Accuracy over the simulated day, mean over seeds, each method at its selected step: EuroSAT and HumAID without
+    and RESISC45 with the head rule (the configurations of the main table)."""
+    table = merged_main(found)
+    configs = ("ideal", "backbone", "backbone_mom90", "zo_flood", "neighbour", "ground", "per_node", "per_node_brief", "static", "revised", "revised_nosearch")
+    panels = [(task, rule) for task, rule in (("t3", True), ("t2", False), ("t1", False)) if any(key[0] == task and key[2] == rule for key in table)]
+    if not panels:
         return None
-    session, data = found["hpc3"]
-    runs = data["runs"]
-    configs = ("ideal", "backbone", "backbone_mom90", "zo_flood", "revised", "revised_nosearch", "per_node_brief", "static")
-    figure, axes = plt.subplots(1, 2, figsize=(10, 3.8))
-    table = {}
-    for axis, task in zip(axes, ("t2", "t1")):
+    figure, axes = plt.subplots(1, len(panels), figsize=(5.0 * len(panels), 3.9), squeeze=False)
+    summary = {}
+    for axis, (task, rule) in zip(axes[0], panels):
         for config in configs:
-            curves = [runs[run.label]["curve"] for run in session.runs if run.task == task and run.config == config and not run.head_rows
-                      and run.pi_b is None and not run.zonly and runs[run.label].get("curve")]
-            if not curves:
+            entry = table.get((task, config, rule))
+            curves = [result["curve"] for result in entry["seeds"].values() if result.get("curve")] if entry else []
+            if len(curves) < 2:
                 continue
             length = min(len(curve) for curve in curves)
             hours = [curves[0][index][0] for index in range(length)]
             mean = [100 * statistics.mean(curve[index][1] for curve in curves) for index in range(length)]
             colour, marker, style = COLOURS[config]
-            axis.plot(hours, mean, color=colour, linestyle=style, label=f"{SHORT[config]} (n={len(curves)})")
-            table[f"{task}:{config}"] = list(zip(hours, mean))
+            axis.plot(hours, mean, color=colour, linestyle=style, linewidth=2.0 if config == "revised" else 1.1, label=f"{SHORT[config]} (n={len(curves)})")
+            summary[f"{task}{'+hr' if rule else ''}:{config}"] = list(zip(hours, mean))
         axis.set_xlabel("Simulated hours")
         axis.set_ylabel("Test accuracy, mean over seeds (%)")
-        axis.set_title(f"{S.TASK_NAMES[task]}: accuracy over a day, selected server steps")
-    axes[0].legend(loc="lower right")
+        axis.set_title(f"{S.TASK_NAMES[task]}{', head rows by class' if rule else ''}: accuracy over a day", fontsize=9)
+        axis.legend(loc="lower right", fontsize=6)
     figure.tight_layout()
     figure.savefig(out / "curves.png")
     plt.close(figure)
-    return table
-
-
-def scarcity_figure(plt, found, out):
-    if "hpc3" not in found:
-        return None
-    rows = [row for row in found["hpc3"][1]["groups"] if row["task"] == "t2" and not row["zonly"] and not row["head_rows"] and row["final"]]
-    table = {}
-    figure, axis = plt.subplots(figsize=(5.5, 3.6))
-    for config in S.SCARCE_CONFIGS:
-        points = sorted(((row["pi_b"] if row["pi_b"] is not None else 0.5), row["final"]) for row in rows if row["config"] == config)
-        if len(points) < 2:
-            continue
-        colour, marker, style = COLOURS[config]
-        axis.errorbar([p for p, _ in points], [100 * s["mean"] for _, s in points], yerr=[100 * s["sd"] for _, s in points], color=colour,
-                      marker=marker, linestyle=style, label=SHORT[config], capsize=2)
-        table[config] = {p: s["mean"] for p, s in points}
-    axis.set_xscale("log")
-    axis.set_xticks([0.05, 0.1, 0.25, 0.5])
-    axis.set_xticklabels(["0.05", "0.1", "0.25", "0.5"])
-    axis.set_xlabel("Invitation probability of backbone satellites")
-    axis.set_ylabel("Test accuracy at 24 h (%)")
-    axis.set_title("EuroSAT: fewer backbone satellites")
-    axis.legend()
-    figure.tight_layout()
-    figure.savefig(out / "scarcity.png")
-    plt.close(figure)
-    return table
+    return summary
 
 
 def day_runs(found, keep):
