@@ -3056,6 +3056,34 @@ def hpc78(steps):
     return Session("hpc78", "各轨道面之间的数据有多不同", tuple(runs), (), (), notes)
 
 
+# --- hpc79: the most the forward-only satellites' data could add on HumAID (2026-12-05, evening, exploratory) -----------
+CONFIGS.update({
+    "all_ztop_avg": ("m7", "line,ztop,orbit_avg", "修订后的方法（一阶部分除以全部参与者），推理芯片卫星反传最上面几层（改变硬件假设，探索；也评估一个轨道周期的平均模型）"),
+})
+
+
+def hpc79(steps):
+    """The ceiling of the forward-only channel on HumAID (exploratory, changes a hardware assumption): our method with
+    the forward-only satellites backpropagating the top blocks (``ztop``: 4 of Qwen2.5-1.5B's 28), at the main
+    comparison's step of our method, so that their data reach the model with exact gradients. On HumAID these
+    satellites train nothing today (the text task has no head) and only probe the step; no forward-only estimator of
+    the top blocks can add more than exact gradients do, so the gap to the main comparison bounds what a better
+    zeroth-order channel could give there. With ``ztop`` no satellite probes (every cut is below the depth), so its pair
+    is the main comparison without the search (hpc43, ``all_nosearch_avg``: the probes are taken and nothing is
+    applied); hpc10 and hpc17 measured the same on RESISC45. Test, a day, seeds 42 to 46. ``steps`` as for hpc72."""
+    key = ("t1", model_key("revised_all", False))
+    if key not in steps:
+        raise KeyError(f"no server step for {key}: give the main comparison's steps")
+    runs = [Run(run_label("t1", "all_ztop_avg", seed=seed), "t1", "all_ztop_avg", seed=seed, eval_split="test", server_lr=steps[key])
+            for seed in SEEDS]
+    notes = ("探索，改变了硬件假设：HumAID 上让推理芯片卫星反传最上面 4 层（Qwen2.5-1.5B 共 28 层），它们的数据就以精确梯度进入模型。"
+             "主实验里这些卫星在 HumAID 上什么都不训（文本任务没有分类头），只测步长；任何只用前向的估计都不会比精确梯度给得更多，"
+             "所以这组和主实验的差就是更好的零阶通道在 HumAID 上最多能带来的东西。",
+             "这样设置时没有卫星测步长（所有分界都在最上面一层以下），所以和它配对的是主实验去掉步长搜索的运行（hpc43：照常测、不使用）；"
+             "RESISC45 上的同一问题 hpc10、hpc17 已经回答过。用主实验选出的步长；测试集，24 个仿真小时，种子 42 到 46。")
+    return Session("hpc79", "HumAID 上推理芯片卫星的数据最多能带来多少（反传最上面几层）", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
@@ -3064,4 +3092,4 @@ SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5
             "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58,
             "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63, "hpc64": hpc64, "hpc65": hpc65, "hpc66": hpc66, "hpc67": hpc67,
             "hpc68": hpc68, "hpc69": hpc69, "hpc70": hpc70, "hpc71": hpc71, "hpc72": hpc72, "hpc73": hpc73, "hpc74": hpc74, "hpc75": hpc75, "hpc76": hpc76, "hpc77": hpc77,
-            "hpc78": hpc78}
+            "hpc78": hpc78, "hpc79": hpc79}
