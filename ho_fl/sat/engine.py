@@ -176,8 +176,8 @@ def run(cfg):
         groups = Groups(initial, roles.planes)
         if method.exchange == "neighbour":   # every plane keeps a replica of its own (m3)
             groups.split(0, [[plane] for plane in range(roles.planes)])
-        # The served model of the variant orbit_avg: an average whose time constant is one orbital period.
-        averages = Averages(groups, math.exp(-cfg.round_s / trace.meta["period_s"])) if method.served_average else None
+        # The served model of the variant orbit_avg: an average whose time constant is one orbital period (served_periods).
+        averages = Averages(groups, math.exp(-cfg.round_s / (cfg.served_periods * trace.meta["period_s"]))) if method.served_average else None
         cuda = torch.device(cfg.device).type == "cuda"
         config = {**cfg.to_dict(), "rounds": cfg.rounds, "method_label": method.label, "method_switches": asdict(method),
                   "task_model": b.task.model, "task_dataset": b.task.dataset, "depth": b.task.depth, "cuts": b.cuts,

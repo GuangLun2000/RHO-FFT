@@ -64,6 +64,10 @@ def decide(r, view, budget, timeline, batteries, method, cfg, backend, roles, of
     task, decisions = backend.task, {}
     orbit = method.exchange == "orbit"
     reachable, scale = None, 1.0
+    # pi_ramp moves invitations between the start and the end of the run, the same in total: positive values invite
+    # fewer early and more late, negative values the reverse. A test of where a participation buys most progress
+    # (2026-12-05, hpc33: twice the participants help in the first hours and not in the last).
+    ramp = 1.0 + cfg.pi_ramp * (2.0 * (r + 0.5) / cfg.rounds - 1.0) if cfg.pi_ramp else 1.0
     if method.exchange == "ground":
         reachable = reachable_planes(view, roles, budget.trace.meta["ground_stations"], cfg.gs_sites)
         if method.fill and reachable:
@@ -73,6 +77,8 @@ def decide(r, view, budget, timeline, batteries, method, cfg, backend, roles, of
         draw = lottery(cfg.seed, r, sid)
         sunlit = bool(view.sunlit[sid])
         chance = min(1.0, cfg.pi[kind] * scale) if scale != 1.0 else cfg.pi[kind]
+        if ramp != 1.0:
+            chance = min(1.0, chance * ramp)
         decision = Decision(sid=sid, kind=kind, lottery=draw, invited=draw < chance and kind not in method.exclude
                             and (reachable is None or roles.plane(sid) in reachable) and sid not in offline,
                             sunlit=sunlit, imaging=kind == "H" and sunlit and bool(view.land[sid]))

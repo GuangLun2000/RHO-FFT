@@ -150,6 +150,9 @@ class SatConfig:
     laser_gbps: float = 10.0
     gs_sites: list = field(default_factory=lambda: ["cambridge"])
     satellite_alpha: float = 0.0      # within-plane Dirichlet concentration of the partition; 0 keeps the default 5
+    pi_ramp: float = 0.0              # invitations go linearly over the run from (1 - pi_ramp) to (1 + pi_ramp) times pi
+                                      # (negative: more early, fewer late); 0 keeps them
+    served_periods: float = 1.0       # time constant of the served average (variant orbit_avg), in orbital periods
     eval_every: int = 6               # rounds between evaluations: one simulated hour
     faults: str = ""                  # fault of E3, e.g. "root:3", "laser:0.3", "flood:0.1", "bitflip:0.01" (ho_fl.sat.protect)
     protect: bool = True
@@ -235,6 +238,10 @@ class SatConfig:
             raise ValueError("Training is defined on scenario s1 only; s2 is used for the topology computation")
         if self.satellite_alpha < 0:
             raise ValueError("satellite_alpha is a positive concentration (0 keeps the default)")
+        if not -1 < self.pi_ramp < 1:
+            raise ValueError("pi_ramp is a fraction in (-1, 1): the invitations go from (1 - pi_ramp) to (1 + pi_ramp) times pi")
+        if not self.served_periods > 0:
+            raise ValueError("served_periods is the time constant of the served average in orbital periods (> 0)")
         if self.lr == 0:
             self.lr = self.spec.lr
         if self.t_fwd == 0:

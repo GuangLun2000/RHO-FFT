@@ -126,6 +126,8 @@ class Run:
     protect: bool = True         # the protection measures of C3 (only meaningful with a fault)
     satellite_alpha: float = None   # within-plane Dirichlet concentration of the partition; None keeps 5
     pi_scale: float = None       # every class's invitation probability multiplied by it (at most 1); None keeps them
+    pi_ramp: float = None        # invitations from (1 - pi_ramp) to (1 + pi_ramp) times their value over the run; None keeps them
+    served_periods: float = None  # time constant of the served average (orbit_avg) in orbital periods; None keeps one
 
     @property
     def method(self):
@@ -150,6 +152,10 @@ class Run:
             values["faults"], values["protect"] = self.faults, self.protect
         if self.satellite_alpha is not None:
             values["satellite_alpha"] = self.satellite_alpha
+        if self.pi_ramp is not None:
+            values["pi_ramp"] = self.pi_ramp
+        if self.served_periods is not None:
+            values["served_periods"] = self.served_periods
         return values
 
     def describe(self):
@@ -168,6 +174,10 @@ class Run:
             extra.insert(0, f"面内数据差异 α={self.satellite_alpha:g}")
         if self.pi_scale is not None:
             extra.insert(0, f"所有卫星的受邀概率乘以 {self.pi_scale:g}（最多 1）")
+        if self.pi_ramp is not None:
+            extra.insert(0, f"受邀概率随时间线性变化，从开始的 {1 - self.pi_ramp:g} 倍到结束的 {1 + self.pi_ramp:g} 倍（总数不变）")
+        if self.served_periods is not None:
+            extra.insert(0, f"提供的模型在 {self.served_periods:g} 个轨道周期上平均")
         return f"{data} · {config_text(self.config, self.gs3)} · " + "，".join(extra)
 
     def resources(self):
@@ -184,7 +194,9 @@ class Run:
         """What the run is apart from its seed (and label): runs that differ only in the seed form one group."""
         config = (self.config + ("+3gs" if self.gs3 else "") + (f"+{self.faults}{'' if self.protect else '!'}" if self.faults else "")
                   + (f"+sa{self.satellite_alpha:g}" if self.satellite_alpha is not None else "")
-                  + (f"+pix{self.pi_scale:g}" if self.pi_scale is not None else ""))
+                  + (f"+pix{self.pi_scale:g}" if self.pi_scale is not None else "")
+                  + (f"+ramp{self.pi_ramp:g}" if self.pi_ramp is not None else "")
+                  + (f"+sp{self.served_periods:g}" if self.served_periods is not None else ""))
         return (self.task, config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
@@ -1532,7 +1544,88 @@ def hpc34(steps):
     return Session("hpc34", "HO-FL 的一阶规则：主表补全，EuroSAT 和 HumAID 的数据差异补到五个种子", tuple(runs), (), (), notes)
 
 
+# --- hpc35: when a participation pays (invitations moved to the start or the end of the day), and the period of the
+# served average (2026-12-05) -----------------------------------------------------------------------------------------
+
+
+RAMPS = ((-0.5, "front0.5"), (0.5, "back0.5"))
+SERVED_PERIODS = (0.5, 2.0)
+
+
+def hpc35(steps):
+    """hpc33 found that twice the participants help in the first hours of the day and not in the last, against the
+    prediction from the measured noise scale: after 8 to 12 simulated hours the test loss stops falling, so the late
+    phase is limited by the satellites' data, not by gradient noise. (a) The same number of invitations moved to the
+    start of the day (pi_ramp -0.5: 1.5 times the usual at the start, 0.5 times at the end) or to its end (+0.5, the
+    schedule the noise scale suggested): our method with HO-FL's rule and the search, the served average recorded,
+    RESISC45 with the head rule, EuroSAT and HumAID, five seeds; the usual invitations are hpc30's runs (seeds 42 to 44)
+    and seeds 45 and 46 here. Written down before the runs: moved to the start, the accuracy over the day rises and the
+    final one stays within half a point; moved to the end, the reverse. (b) The served average over half and two
+    orbital periods against hpc30's one: the same three settings and EuroSAT with within-plane spread 0.1 (the largest
+    swing), seeds 42 to 44. Training is that of the usual runs, so the replica's numbers repeat them. ``steps``:
+    hpc26's."""
+    needed = [("t3", "revised_all+hr"), ("t2", "revised_all"), ("t1", "revised_all")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc26's root")
+    runs = []
+
+    def add(task, seed, suffix="", alpha=None, **fields):
+        rows = task == "t3"
+        label = run_label(task, "all_avg", head_rows=rows, seed=seed) + (f"-sa{alpha:g}" if alpha is not None else "") + suffix
+        runs.append(Run(label, task, "all_avg", seed=seed, eval_split="test", head_rows=rows, satellite_alpha=alpha,
+                        server_lr=steps[task, "revised_all" + ("+hr" if rows else "")], **fields))
+
+    for task in ("t3", "t2", "t1"):
+        for ramp, name in RAMPS:
+            for seed in SEEDS:
+                add(task, seed, f"-{name}", pi_ramp=ramp)
+        for seed in SEEDS[3:]:
+            add(task, seed)
+    for task, alpha in (("t3", None), ("t2", None), ("t1", None), ("t2", 0.1)):
+        for periods in SERVED_PERIODS:
+            for seed in SEEDS[:3]:
+                add(task, seed, f"-sp{periods:g}", alpha, served_periods=periods)
+    notes = ("测试集，24 个仿真小时；我们的方法（HO-FL 的规则加步长搜索，步长是 hpc26 选的），每次运行同时评估复本和卫星提供的平均模型。",
+             "(a) 受邀概率随时间线性变化、全天总数不变：开始 1.5 倍、结束 0.5 倍（前重），或反过来（后重）；RESISC45（分类头平均）、EuroSAT、HumAID，种子 42 到 46。"
+             "受邀概率不变的运行：种子 42 到 44 在 hpc30，45、46 在这里。",
+             "事先写下的预测（依据 hpc33：参与者加倍只在开头几小时有用，8 到 12 小时后测试损失不再下降）：前重让全天平均准确率上升、结束时的准确率变化不超过半个点；后重相反。",
+             "(b) 卫星提供的平均模型的时间常数取半个和两个轨道周期（hpc30 是一个），同样三个设置加 EuroSAT 面内差异 0.1，种子 42 到 44。")
+    return Session("hpc35", "参与在什么时候最值：受邀前移或后移（总数不变）；平均模型的时间常数", tuple(runs), (), (), notes)
+
+
+# --- hpc36: RESISC45's comparison through the served model, at every within-plane spread (2026-12-05) ------------------
+
+
+def hpc36(steps):
+    """The comparison of RESISC45 with the head rule read through the model a satellite serves (the replica averaged
+    over one orbital period), which hpc30 and hpc34 recorded for EuroSAT and HumAID: our method, hybrid by node and the
+    static version under HO-FL's rule with the search, the backbone and the ideal, within-plane spreads 100, 5 (the
+    usual), 0.5 and 0.1, five seeds. hpc30 ran the usual spread and 0.1 for our method, the backbone and the ideal on
+    seeds 42 to 44. Training is unchanged, so the replica's numbers repeat hpc27, hpc29, hpc31 and the earlier runs of the
+    backbone and the ideal. ``steps``: hpc4's (backbone, ideal), hpc26's (our method), hpc28's (hybrid by node, static)."""
+    configs = ("all_avg", "per_node_all_avg", "static_all_avg", "backbone_avg", "ideal_avg")
+    needed = [("t3", SERVED_OF[config] + "+hr") for config in configs]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc4's, hpc26's and hpc28's roots")
+    runs = []
+    for alpha in (100.0, None, 0.5, 0.1):
+        for config in configs:
+            for seed in SEEDS:
+                if alpha in (None, 0.1) and config in ("all_avg", "backbone_avg", "ideal_avg") and seed in SEEDS[:3]:
+                    continue   # in hpc30
+                label = run_label("t3", config, head_rows=True, seed=seed) + (f"-sa{alpha:g}" if alpha is not None else "")
+                runs.append(Run(label, "t3", config, seed=seed, eval_split="test", head_rows=True, satellite_alpha=alpha,
+                                server_lr=steps["t3", SERVED_OF[config] + "+hr"]))
+    notes = ("测试集，24 个仿真小时；RESISC45，分类头按类别平均；每次运行同时评估复本和卫星提供的平均模型（一个轨道周期），训练不变。",
+             "我们的方法、按节点混合、静态分界（都用 HO-FL 的规则加步长搜索）、只让强星训练、理想中心化；面内数据差异 α=100、5（常规）、0.5、0.1，种子 42 到 46"
+             "（常规和 0.1 下我们的方法、只让强星训练、理想中心化的种子 42 到 44 在 hpc30）。步长：hpc4、hpc26、hpc28。")
+    return Session("hpc36", "RESISC45 的主要比较，读卫星提供的平均模型", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
-            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34}
+            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
+            "hpc35": hpc35, "hpc36": hpc36}

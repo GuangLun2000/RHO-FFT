@@ -79,6 +79,30 @@ def test_every_method_sees_the_same_invitations(s1):
     assert set(invited["m1"]) <= set(invited["m7"])
 
 
+def test_a_ramp_moves_invitations_between_early_and_late_rounds(s1):
+    """pi_ramp: the invitation probabilities go from (1 - pi_ramp) to (1 + pi_ramp) times their value over the run,
+    on the same draws (a negative value invites more early); without it the decisions are those of the default."""
+    def invited(r, **fields):
+        return {sid for sid, d in round_setup(s1, QWEN, r=r, **fields).decisions.items() if d.invited}
+
+    rounds = SatConfig(task="t1").resolve().rounds
+    plain_early = [invited(r) for r in range(0, 6)]
+    plain_late = [invited(r) for r in range(rounds - 6, rounds)]
+    for ramp in (0.5, -0.5):
+        early = [invited(r, pi_ramp=ramp) for r in range(0, 6)]
+        late = [invited(r, pi_ramp=ramp) for r in range(rounds - 6, rounds)]
+        if ramp > 0:   # fewer early, more late
+            assert all(a <= b for a, b in zip(early, plain_early)) and all(a >= b for a, b in zip(late, plain_late))
+        else:          # more early, fewer late
+            assert all(a >= b for a, b in zip(early, plain_early)) and all(a <= b for a, b in zip(late, plain_late))
+        assert ramp * (sum(map(len, late)) - sum(map(len, plain_late))) > 0
+        assert ramp * (sum(map(len, plain_early)) - sum(map(len, early))) > 0
+    assert invited(rounds // 2, pi_ramp=0.0) == invited(rounds // 2)
+    for bad in (1.0, -1.0):
+        with pytest.raises(ValueError):
+            SatConfig(task="t1", pi_ramp=bad).resolve()
+
+
 # --- decisions -----------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("sizes, task", [(QWEN, "t1"), (VIT, "t2")])

@@ -934,6 +934,20 @@ def test_hybrid_memory_and_within_plane_heterogeneity_are_knobs(make):
     assert read_json(cfg.manifest_path)["parameters"]["satellite_alpha"] == 0.1
 
 
+def test_the_served_average_period_changes_only_the_served_model(make, new_variant_runs):
+    """served_periods sets the time constant of the served average; the replica and its training do not depend on it."""
+    cfg = make(method="m7", variant="fo_mean,line,orbit_avg", served_periods=2.0)
+    summary = run(cfg)
+    usual_cfg, usual = new_variant_runs["m7 line avg"]
+    assert summary["final_parameter_sha256"] == usual["final_parameter_sha256"]
+    longer, plain = read_jsonl(Path(cfg.output) / "eval.jsonl"), read_jsonl(Path(usual_cfg.output) / "eval.jsonl")
+    assert [row["accuracy"] for row in longer] == [row["accuracy"] for row in plain]
+    assert longer[0]["averaged_loss"] == plain[0]["averaged_loss"]
+    assert any(a["averaged_loss"] != b["averaged_loss"] for a, b in zip(longer[1:], plain[1:]))
+    with pytest.raises(ValueError):
+        make(method="m7", variant="fo_mean,line,orbit_avg", served_periods=0.0)
+
+
 def test_the_served_average_follows_splits_and_merges_of_the_replicas():
     """A split-off group starts from the average of its group; the average moves by (1 - keep) of the distance."""
     from ho_fl.sat.aggregate import Groups

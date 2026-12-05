@@ -142,6 +142,15 @@ def build_session(name, tuned_from=None):
         method, baselines = R.steps_from(roots[1], S.hpc26()), R.steps_from(roots[2], S.hpc28())
         return S.hpc34({**R.steps_from(roots[0], S.hpc2()), **method, **baselines,
                         **R.steps_from(roots[3], S.hpc32({**method, **baselines}))})
+    if name == "hpc35":
+        if not tuned_from or "+" in str(tuned_from):
+            raise SystemExit("hpc35 takes its server steps from hpc26: give --tuned-from <hpc26 root>")
+        return S.hpc35(R.steps_from(tuned_from, S.hpc26()))
+    if name == "hpc36":
+        if not tuned_from or str(tuned_from).count("+") != 2:
+            raise SystemExit("hpc36 takes its server steps from hpc4, hpc26 and hpc28: give --tuned-from <hpc4 root>+<hpc26 root>+<hpc28 root>")
+        roots = str(tuned_from).split("+")
+        return S.hpc36({**R.steps_from(roots[0], S.hpc4()), **R.steps_from(roots[1], S.hpc26()), **R.steps_from(roots[2], S.hpc28())})
     if name == "hpc23":
         if tuned_from is None:
             raise SystemExit("hpc23 takes its server steps from hpc4 and hpc13: give --tuned-from <hpc4 root>+<hpc13 root>")
