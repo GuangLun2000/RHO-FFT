@@ -44,7 +44,8 @@ def launched_step(root):
 def sessions(results):
     """``{name: (session, data)}`` for every session folder under ``results`` that can be built."""
     found = {}
-    roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10")}
+    roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10",
+                                               "hpc11", "hpc12")}
     builders = {"hpc1": lambda: S.hpc1(), "hpc2": lambda: S.hpc2(), "hpc4": lambda: S.hpc4(),
                 "hpc3": lambda: S.hpc3(R.steps_from(roots["hpc2"], S.hpc2())),
                 "hpc5": lambda: S.hpc5({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
@@ -52,7 +53,9 @@ def sessions(results):
                 "hpc6": lambda: S.hpc6(R.steps_from(roots["hpc2"], S.hpc2())), "hpc7": lambda: S.hpc7(),
                 "hpc8": lambda: S.hpc8(R.steps_from(roots["hpc4"], S.hpc4())), "hpc9": lambda: S.hpc9(R.steps_from(roots["hpc4"], S.hpc4())),
                 "e3r": lambda: S.e3r(launched_step(roots["e3r"]) or R.steps_from(roots["hpc4"], S.hpc4())[("t3", "revised+hr")]),
-                "hpc10": lambda: S.hpc10({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())})}
+                "hpc10": lambda: S.hpc10({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
+                "hpc11": lambda: S.hpc11(R.steps_from(roots["hpc4"], S.hpc4())),
+                "hpc12": lambda: S.hpc12(R.steps_from(roots["hpc11"], S.hpc11(R.steps_from(roots["hpc4"], S.hpc4()))))}
     for name, root in roots.items():
         if not (root / "runs").exists():
             continue
@@ -141,7 +144,7 @@ def tuned_figure(plt, found, out):
     """Best of the step grid per configuration (12 simulated hours, validation, seed 42), every task side by side:
     hpc2 (EuroSAT, HumAID) and hpc4 (ground server, neighbour averaging, RESISC45)."""
     best = {}
-    for name in ("hpc2", "hpc4", "hpc7"):
+    for name in ("hpc2", "hpc4", "hpc7", "hpc11"):
         if name not in found:
             continue
         for item in found[name][1]["tunings"]:
@@ -191,7 +194,7 @@ def bars(plt, rows, title, path, label_of=lambda row: SHORT.get(row["config"], r
     return {label_of(row): (row["final"]["mean"], row["final"]["sd"], row["done"]) for row in rows}
 
 
-MAIN_SOURCES = ("hpc3", "hpc5", "hpc8", "hpc10")      # one simulated day, test split: the seeds of a configuration may come from several
+MAIN_SOURCES = ("hpc3", "hpc5", "hpc8", "hpc10", "hpc12")      # one simulated day, test split: the seeds of a configuration may come from several
 OURS = ("revised", "revised_restart90")
 
 
@@ -483,7 +486,7 @@ def regime_figure(plt, found, out):
     """Where the hybrid order pays off (hpc6 on EuroSAT and HumAID, hpc9 on RESISC45): the end accuracy against the
     within-plane concentration (the default 5 from the main table), and against the hybrid satellites' memory."""
     alpha_runs = {}
-    for name in ("hpc6", "hpc9", "hpc10"):
+    for name in ("hpc6", "hpc9", "hpc10", "hpc11"):
         if name not in found:
             continue
         session, data = found[name]
@@ -515,7 +518,7 @@ def regime_figure(plt, found, out):
     figure, axes = plt.subplots(1, len(panels) + (1 if memory else 0), figsize=(4.6 * (len(panels) + (1 if memory else 0)), 3.6), squeeze=False)
     summary = {"alpha": {}, "memory": {}}
     for axis, (task, rule) in zip(axes[0], panels):
-        for config in ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "per_node"):
+        for config in ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_noz", "per_node"):
             points = sorted((alpha, values) for (t, c, r, alpha), values in alpha_runs.items() if t == task and c == config and r == rule)
             if not points:
                 continue

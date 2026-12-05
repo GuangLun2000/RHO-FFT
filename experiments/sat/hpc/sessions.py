@@ -664,5 +664,51 @@ def hpc10(steps):
     return Session("hpc10", "RESISC45：推理芯片卫星带来了什么；HumAID 的面内数据差异", tuple(runs), (), (), notes, (), tuple(contrasts))
 
 
+# --- hpc11 and hpc12: the ground server on RESISC45; what the forward-only satellites add as the data spread grows -----------
+GROUND_T3 = tuple("ground" + rows + gs for gs in ("", "+3gs") for rows in ("", "+hr"))   # the step keys: one station or three, head rule or not
+
+
+def hpc11(steps):
+    """(a) The server step of the ground-server baseline on RESISC45, one station and three, with and without the
+    head rule (12 simulated hours, seed 42, validation, steps 1 to 100): the main table has no ground server on its
+    main task yet (hpc12 runs it with seeds). (b) The revised method without the forward-only satellites at the
+    within-plane spreads of hpc9 (three seeds, test split, at the revised method's step): how much of the gain at
+    each spread comes from the forward-only satellites. ``steps``: hpc4's."""
+    if ("t3", "revised+hr") not in steps:
+        raise KeyError("no selected server step for ('t3', 'revised+hr'): run hpc4 and read its report first")
+    runs, tunings = [], []
+    for gs3 in (False, True):
+        for rows in (False, True):
+            labels = []
+            for step in STEPS_WIDE:
+                runs.append(Run(run_label("t3", "ground", head_rows=rows, server_lr=step, prefix="tune-", gs3=gs3), "t3", "ground",
+                                hours=TUNE_HOURS, server_lr=step, head_rows=rows, gs3=gs3))
+                labels.append((step, runs[-1].label))
+            tunings.append(Tuning("t3", "ground" + ("+hr" if rows else "") + ("+3gs" if gs3 else ""), tuple(labels)))
+    for alpha in ALPHAS:
+        for seed in SEEDS[:3]:
+            runs.append(Run(run_label("t3", "revised_noz", head_rows=True, seed=seed) + f"-sa{alpha:g}", "t3", "revised_noz", seed=seed,
+                            server_lr=steps["t3", "revised+hr"], eval_split="test", head_rows=True, satellite_alpha=alpha))
+    notes = ("地面服务器版在 RESISC45 上选步长：12 个仿真小时、验证集、种子 42，步长 1 到 100，规则与 hpc2、hpc4 相同；1 个和 3 个地面站，分类头按类别平均与否。",
+             "去掉推理芯片卫星（每个轨道面一半的卫星和它们的数据都不参加）：RESISC45，分类头按类别平均，测试集，种子 42 到 44，面内数据差异 α=0.1、0.5、100，"
+             "用修订后的方法的步长；和 hpc9 的同种子运行比较（α=5 在 hpc10）。")
+    return Session("hpc11", "RESISC45：地面服务器选步长；面内数据差异下推理芯片卫星带来了什么", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc12(steps):
+    """The ground-server baseline on RESISC45 with five seeds, one station and three, with and without the head rule,
+    test split, one simulated day, at the steps hpc11 selected: the ground-server rows of the main table on its main
+    task. ``steps``: hpc11's."""
+    missing = [("t3", key) for key in GROUND_T3 if ("t3", key) not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc11 and read its report first")
+    runs = [Run(run_label("t3", "ground", head_rows=rows, seed=seed, gs3=gs3), "t3", "ground", seed=seed, eval_split="test", head_rows=rows, gs3=gs3,
+                server_lr=steps["t3", "ground" + ("+hr" if rows else "") + ("+3gs" if gs3 else "")])
+            for gs3 in (False, True) for rows in (False, True) for seed in SEEDS]
+    notes = ("地面服务器版（HO-FL，地面站收齐各轨道面的更新再发回）在 RESISC45 上：1 个和 3 个地面站，分类头按类别平均与否，测试集，"
+             "种子 42 到 46，24 个仿真小时，用 hpc11 选出的步长；和主表（hpc5、hpc8）同样的种子比较。",)
+    return Session("hpc12", "RESISC45：地面服务器版，五个种子", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
-            "e3r": e3r, "hpc10": hpc10}
+            "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12}
