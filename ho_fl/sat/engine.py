@@ -295,13 +295,13 @@ def run(cfg):
                              "rejected": {key: sorted(value) for key, value in rejected.items()}, "views": len(views),
                              "without_update": sorted(plane for plane, key in assign.items() if key is None)}
             if method.exchange == "neighbour":
-                updates, terms = None, neighbour_round(groups, reports, delivery, roles, cfg.server_lr)
+                updates, terms = None, neighbour_round(groups, reports, delivery, roles, cfg.server_step(r))
             elif method.upstream_rule:
                 updates, terms = round_updates(groups, reports, received, b.cfg)
-                groups.apply(updates, cfg.server_lr)
+                groups.apply(updates, cfg.server_step(r))
             else:
                 updates = None
-                terms, search = advance(groups, reports, received, b.cfg, method, cfg.server_lr, probes, seen)
+                terms, search = advance(groups, reports, received, b.cfg, method, cfg.server_step(r), probes, seen)
             if spec:
                 groups.merge_identical()
             if not _all_finite(tensor for group in groups.ids for tensor in groups.state(group).values()):

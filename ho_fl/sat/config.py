@@ -162,6 +162,8 @@ class SatConfig:
     served_periods: float = 1.0       # time constant of the served average (variant orbit_avg), in orbital periods
     served_warm: bool = False         # the served average starts as the plain mean of the rounds so far (until that
                                       # weighs less than the exponential one) instead of from the initial model
+    server_warmup_h: float = 0.0      # the server step grows linearly over the first this many simulated hours, from
+                                      # 1/n of server_lr in the first round to all of it (n: the rounds in them); 0 keeps it
     eval_every: int = 6               # rounds between evaluations: one simulated hour
     faults: str = ""                  # fault of E3, e.g. "root:3", "laser:0.3", "flood:0.1", "bitflip:0.01" (ho_fl.sat.protect)
     protect: bool = True
@@ -192,6 +194,13 @@ class SatConfig:
     @property
     def satellites(self):
         return self.constellation["planes"] * self.constellation["per_plane"]
+
+    def server_step(self, r):
+        """The server step of round ``r`` (counted from 0): ``server_lr``, reached linearly over the first
+        ``server_warmup_h`` simulated hours when that is set."""
+        if self.server_warmup_h <= 0:
+            return self.server_lr
+        return self.server_lr * min(1.0, (r + 1) * self.round_s / (3600.0 * self.server_warmup_h))
 
     @property
     def rounds(self):
@@ -252,6 +261,8 @@ class SatConfig:
             raise ValueError("pi_ramp is a fraction in (-1, 1): the invitations go from (1 - pi_ramp) to (1 + pi_ramp) times pi")
         if not self.served_periods > 0:
             raise ValueError("served_periods is the time constant of the served average in orbital periods (> 0)")
+        if self.server_warmup_h < 0:
+            raise ValueError("server_warmup_h is a number of simulated hours (0 keeps the server step constant)")
         if self.lr == 0:
             self.lr = self.spec.lr
         if self.t_fwd == 0:

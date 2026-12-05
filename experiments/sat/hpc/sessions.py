@@ -136,6 +136,7 @@ class Run:
     q: int = None                 # zeroth-order directions per local step; None keeps SatConfig's 2
     scenario: str = None          # constellation (config.SCENARIOS); None keeps s1, 120 satellites
     local_steps: int = None       # local steps per participation (SatConfig.E); None keeps 5
+    warmup_h: float = None        # the server step reached linearly over this many simulated hours; None keeps it constant
 
     @property
     def method(self):
@@ -166,6 +167,8 @@ class Run:
             values["served_periods"] = self.served_periods
         if self.served_warm:
             values["served_warm"] = True
+        if self.warmup_h is not None:
+            values["server_warmup_h"] = self.warmup_h
         if self.q is not None:
             values["q"] = self.q
         if self.scenario is not None:
@@ -202,6 +205,8 @@ class Run:
             extra.insert(0, f"星座 {self.scenario}（{SCENARIO_WORDS.get(self.scenario, self.scenario)}）")
         if self.local_steps is not None:
             extra.insert(0, f"每次参与 {self.local_steps} 个本地步（原来 5 个）")
+        if self.warmup_h is not None:
+            extra.insert(0, f"服务器步长在头 {self.warmup_h:g} 个仿真小时里线性升到设定值")
         return f"{data} · {config_text(self.config, self.gs3)} · " + "，".join(extra)
 
     def resources(self):
@@ -231,7 +236,8 @@ class Run:
                   + (f"+sp{self.served_periods:g}" if self.served_periods is not None else "")
                   + ("+warm" if self.served_warm else "") + (f"+q{self.q}" if self.q is not None else "")
                   + (f"+{self.scenario}" if self.scenario is not None else "")
-                  + (f"+e{self.local_steps}" if self.local_steps is not None else ""))
+                  + (f"+e{self.local_steps}" if self.local_steps is not None else "")
+                  + (f"+wu{self.warmup_h:g}" if self.warmup_h is not None else ""))
         return (self.task, config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
@@ -286,7 +292,7 @@ def tag(task, zonly=False):
 
 
 def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, seed=None, pi_b=None, prefix="", gs3=False, q=None, size=None,
-              local_steps=None):
+              local_steps=None, warmup_h=None):
     parts = [prefix + tag(task, zonly), config + ("-3gs" if gs3 else "")]
     if head_rows:
         parts.append("hr")
@@ -296,6 +302,8 @@ def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, see
         parts.append(f"n{size}")
     if local_steps is not None:   # local steps per participation other than 5
         parts.append(f"e{local_steps}")
+    if warmup_h is not None:   # the server step reached over this many simulated hours
+        parts.append(f"wu{warmup_h:g}")
     if pi_b is not None:
         parts.append(f"pib{pi_b:g}")
     if server_lr is not None:
@@ -2590,10 +2598,74 @@ def hpc65(steps64, top64):
     return Session("hpc65", "我们的方法在不同本地步数下：测试", tuple(runs), tuple(tunings), (), notes)
 
 
+# --- hpc66 and hpc67: why our method only ties on SmolLM3-3B (2026-12-05, afternoon) ---------------------------------
+CONFIGS.update({
+    "all_nosearch_avg": ("m7", "line,zo_zeroed,orbit_avg",
+                         "修订后的方法（一阶部分除以全部参与者），推理芯片卫星照样测，但不用测出的步长（也评估一个轨道周期的平均模型）"),
+})
+REFINED = {"revised_all": (17.0, 55.0), "backbone": (17.0, 55.0), "per_node_all": (55.0, 170.0), "ideal": (55.0, 170.0)}   # midpoints around each selection
+NOSEARCH_STEPS = (10.0, 30.0, 55.0, 100.0, 300.0)
+WARMUP_H, WARMUP_STEPS, WARMUP_TASKS = 3.0, (30.0, 100.0, 300.0), ("t1", "t4")   # the server step reached over 3 simulated hours
+
+
+def hpc66():
+    """Diagnostic grids for HumAID on SmolLM3-3B, outside the protocol of the brief (section 10.2). In hpc55 our
+    method, the strong satellites alone and hybrid by node end the day within 0.5 of each other (75.3 to 75.8),
+    below the ideal on the seeds where it holds (78.4); in hpc54 our method had 70.7 at step 30 and collapsed at
+    100 (22.0), where the strong satellites alone, which have no search, held (70.7). (a) Does a finer grid, the
+    geometric midpoints around each configuration's selected step, change the order? (b) Is it the search's
+    extension (up to one previous step added per round) that stops our method at the larger step: our method with
+    the probes taken but not used, steps 10 to 300? (c) At step 100 our method and the strong satellites alone sit
+    at the majority class (27.8%) for hours, on Qwen2.5-1.5B as on SmolLM3-3B, and the ideal does so before it
+    climbs to 78.4: does a server step reached linearly over the first 3 simulated hours (a warm-up, for every
+    configuration alike) remove the plateau, and which steps hold then? Validation, 12 simulated hours, seed 42.
+    hpc67 tests whatever these grids select differently."""
+    runs, tunings = [], []
+    for config, steps in REFINED.items():
+        labels = []
+        for step in steps:
+            runs.append(Run(run_label(LARGER, config, server_lr=step, prefix="tune-"), LARGER, config, hours=TUNE_HOURS, server_lr=step))
+            labels.append((step, runs[-1].label))
+        tunings.append(Tuning(LARGER, config + "+fine", tuple(labels)))
+    labels = []
+    for step in NOSEARCH_STEPS:
+        runs.append(Run(run_label(LARGER, "all_nosearch", server_lr=step, prefix="tune-"), LARGER, "all_nosearch", hours=TUNE_HOURS, server_lr=step))
+        labels.append((step, runs[-1].label))
+    tunings.append(Tuning(LARGER, "all_nosearch", tuple(labels)))
+    for task in WARMUP_TASKS:
+        for config in REFINED:
+            labels = []
+            for step in WARMUP_STEPS:
+                runs.append(Run(run_label(task, config, server_lr=step, prefix="tune-", warmup_h=WARMUP_H), task, config, hours=TUNE_HOURS,
+                                server_lr=step, warmup_h=WARMUP_H))
+                labels.append((step, runs[-1].label))
+            tunings.append(Tuning(task, config + f"+wu{WARMUP_H:g}", tuple(labels)))
+    notes = ("诊断，不在实现说明 10.2 节的规则里：SmolLM3-3B 上我们的方法、只让强星训练、按节点混合一天结束时相差不到 0.5 个点（hpc55），"
+             "我们的方法在网格上步长 100 塌掉，没有步长搜索的只让强星训练在 100 不塌。",
+             "(a) 每个配置在选出的步长两边各加一个几何中点（我们的方法、只让强星训练：17、55；按节点混合、理想中心化：55、170）；"
+             "(b) 我们的方法照样测步长但不用（去掉搜索往前多走的那一步），步长 10 到 300；"
+             "(c) 服务器步长在头 3 个仿真小时里线性升到设定值（每个配置都一样），HumAID 的两个模型，步长 30、100、300。验证集，12 个仿真小时，种子 42。")
+    return Session("hpc66", "SmolLM3-3B 上为什么只打平：更细的步长网格、去掉搜索的延伸、步长预热", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc67(chosen, seeds=SEEDS, warmup=()):
+    """The test runs that hpc66 calls for: HumAID on SmolLM3-3B, test split, 24 simulated hours, ``seeds``, served
+    average too; ``chosen``: ``{("t4", test configuration): step}``, the configurations whose step the union of
+    hpc54's and hpc66's grids selects differently from hpc54 alone, and our method without the search's extension at
+    the step its grid selects. Paired with hpc55 (and hpc60 on the fresh seeds)."""
+    runs = [Run(run_label(task, config, server_lr=step, seed=seed, warmup_h=WARMUP_H if (task, config) in warmup else None), task, config,
+                seed=seed, eval_split="test", server_lr=step, warmup_h=WARMUP_H if (task, config) in warmup else None)
+            for (task, config), step in sorted(chosen.items()) for seed in seeds]
+    notes = ("诊断，不在实现说明 10.2 节的规则里：HumAID（SmolLM3-3B），测试集，24 个仿真小时，种子 " + f"{seeds[0]} 到 {seeds[-1]}，"
+             "用 hpc54 和 hpc66 两个网格合起来选出的步长（只跑选出的步长变了的配置），和去掉搜索延伸的我们的方法。",
+             "步长：" + "；".join(f"{config} {step:g}" for (_, config), step in sorted(chosen.items())) + "。")
+    return Session("hpc67", "SmolLM3-3B 上为什么只打平：测试", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
             "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58,
-            "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63, "hpc64": hpc64, "hpc65": hpc65}
+            "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63, "hpc64": hpc64, "hpc65": hpc65, "hpc66": hpc66, "hpc67": hpc67}

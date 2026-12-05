@@ -144,11 +144,11 @@ def fake_steps55():
                                      S.hpc49(), S.hpc50(*fake_steps50()), S.hpc51(*fake_steps51()),
                                      S.hpc52(), S.hpc53(*fake_steps53()), S.hpc54(), S.hpc55(*fake_steps55()),
                                      S.hpc56(fake_steps51()[0]), S.hpc57(), S.hpc58(*fake_steps58()),
-                                     S.SESSIONS["hpc59"](*fake_steps53()), S.SESSIONS["hpc60"](*fake_steps55()), S.hpc61(), S.hpc62(), S.hpc63(*fake_steps63()), S.hpc64(), S.hpc65(*fake_steps65())],
+                                     S.SESSIONS["hpc59"](*fake_steps53()), S.SESSIONS["hpc60"](*fake_steps55()), S.hpc61(), S.hpc62(), S.hpc63(*fake_steps63()), S.hpc64(), S.hpc65(*fake_steps65()), S.hpc66(), S.hpc67({("t4", "all_avg"): 55.0, ("t4", "all_nosearch_avg"): 100.0})],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
                               "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48", "hpc49", "hpc50", "hpc51",
-                              "hpc52", "hpc53", "hpc54", "hpc55", "hpc56", "hpc57", "hpc58", "hpc59", "hpc60", "hpc61", "hpc62", "hpc63", "hpc64", "hpc65"])
+                              "hpc52", "hpc53", "hpc54", "hpc55", "hpc56", "hpc57", "hpc58", "hpc59", "hpc60", "hpc61", "hpc62", "hpc63", "hpc64", "hpc65", "hpc66", "hpc67"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -163,7 +163,10 @@ def test_sessions_are_well_formed(session):
     for tuning in session.tunings:
         steps = [step for step, _ in tuning.labels]   # a whole grid, or its continuation above the largest step (hpc47)
         assert (steps in (list(S.STEPS), list(S.STEPS_WIDE), list(S.STEPS_LONG), list(S.STEPS_ZO_LONG))
-                or (steps == sorted(steps) and min(steps) > max(S.STEPS_WIDE)))
+                or (steps == sorted(steps) and min(steps) > max(S.STEPS_WIDE))
+                or (tuning.config.endswith("+fine") and steps == list(S.REFINED[tuning.config[:-5]]))   # hpc66, a diagnosis
+                or (tuning.config == "all_nosearch" and steps == list(S.NOSEARCH_STEPS))
+                or (tuning.config.endswith(f"+wu{S.WARMUP_H:g}") and steps == list(S.WARMUP_STEPS)))
         assert all(session.run(label).q == session.run(tuning.labels[0][1]).q for _, label in tuning.labels)
         assert all(label in labels for _, label in tuning.labels)
     for question in session.questions:
@@ -228,6 +231,32 @@ def test_our_method_at_other_local_steps_keeps_everything_else():
     assert all(SatConfig(**run.fields()).resolve().E == run.local_steps for run in tests.runs)
     assert [run.server_lr for run in tests.runs if run.label.startswith("tune-")] == [S.NEXT_STEP[300.0]]
     assert "t1-all_avg-e10-s42" in {run.label for run in tests.runs} and "t3-all_avg-hr-e2-s46" in {run.label for run in tests.runs}
+
+
+def test_the_larger_model_diagnosis_adds_only_new_runs():
+    """hpc66 adds grid points hpc54 did not try and our method without the search's extension; hpc67 tests a mapping."""
+    grids, old = S.hpc66(), S.hpc54()
+    assert not {run.label for run in grids.runs} & {run.label for run in old.runs}
+    assert all(run.eval_split != "test" and run.hours == S.TUNE_HOURS for run in grids.runs)
+    assert len(grids.runs) == 2 * 4 + len(S.NOSEARCH_STEPS) + 2 * 4 * len(S.WARMUP_STEPS)
+    warm = [run for run in grids.runs if run.warmup_h]
+    assert {run.task for run in warm} == {"t1", "t4"} and all("-wu3-" in run.label for run in warm)
+    assert all(SatConfig(**run.fields()).resolve().server_warmup_h == 3.0 for run in warm)
+    nosearch = S.Run("x", "t4", "all_nosearch_avg")
+    assert "zo_zeroed" in nosearch.fields()["variant"] and "orbit_avg" in nosearch.fields()["variant"]
+    tests = S.hpc67({("t4", "all_avg"): 55.0, ("t4", "all_nosearch_avg"): 100.0})
+    assert len(tests.runs) == 10 and {run.label for run in tests.runs} >= {"t4-all_avg-lr55-s42", "t4-all_nosearch_avg-lr100-s46"}
+
+
+def test_the_server_step_warmup_is_off_by_default():
+    """With server_warmup_h at 0 every round takes server_lr; with 3 hours the step grows over 18 rounds."""
+    plain = SatConfig(task="t2", server_lr=30.0).resolve()
+    assert plain.server_warmup_h == 0.0 and {plain.server_step(r) for r in range(144)} == {30.0}
+    warm = SatConfig(task="t2", server_lr=30.0, server_warmup_h=3.0).resolve()
+    assert abs(warm.server_step(0) - 30.0 / 18) < 1e-12 and warm.server_step(17) == 30.0 and warm.server_step(100) == 30.0
+    assert "server_warmup_h" not in S.Run("x", "t2", "all_avg").fields()
+    with pytest.raises(ValueError):
+        SatConfig(task="t2", server_warmup_h=-1.0).resolve()
 
 
 def test_the_report_names_every_part_of_a_group_key():
