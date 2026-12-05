@@ -577,6 +577,9 @@ def main(argv=None):
         session = S.hpc44(steps_of_five(str(args.tuned_from).split("+")))
     elif args.session == "hpc45":
         session = S.hpc45(steps_from(args.tuned_from, S.hpc26()))
+    elif args.session == "hpc46":
+        roots = str(args.tuned_from).split("+")
+        session = S.hpc46(steps_of_five(roots), steps_of_five(roots, "day"))
     elif args.session == "hpc23":
         first, second = str(args.tuned_from).split("+")
         session = S.hpc23({**steps_from(first, S.hpc4()), **steps_from(second, S.hpc13())})

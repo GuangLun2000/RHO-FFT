@@ -1955,8 +1955,42 @@ def hpc45(steps):
              "事先写下的预测：两个任务上每多一档都比低一档好（平均模型），静态分界和少一档差不多，和 RESISC45（hpc41）一样。")
     return Session("hpc45", "显存阶梯换到 EuroSAT（差异 0.1）和 HumAID（差异 0.5）", tuple(runs), (), (), notes)
 
+
+# --- hpc46: HumAID with the steps picked by the mean over the day, on the five unused seeds (2026-12-05) -------------
+def hpc46(steps, day_steps):
+    """hpc38 picked HumAID's steps by the mean over the whole validation curve (100 to 30 for our method, hybrid by
+    node and the backbone) after the runs of seeds 42 to 46 showed the slow first hours at 100; under that rule our
+    method led every in-orbit baseline at spread 0.1 by 7.9 to 13.9 points (served). A rule proposed after seeing
+    results is checked on seeds that took no part in it: 47 to 51, the seeds of hpc44. Usual data: the three
+    configurations whose step changes (the static version and the ideal of these seeds are in hpc44); spread 0.1:
+    the five methods. Prediction, written before the runs: usual data, our method ahead of hybrid by node and the
+    static version at the end of the day and over the day, level with the backbone; spread 0.1, our method ahead of
+    hybrid by node, the static version and the backbone at the end of the day (served).
+    ``steps``, ``day_steps``: as in hpc38."""
+    configs = ("all_avg", "per_node_all_avg", "static_all_avg", "backbone_avg", "ideal_avg")
+    keys = {config: ("t1", SERVED_OF[config]) for config in configs}
+    missing = sorted({key for key in keys.values() for table in (steps, day_steps) if key not in table})
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give the roots of hpc2, hpc4, hpc26, hpc28 and hpc32")
+    runs = []
+    for alpha in (None, 0.1):
+        for config in configs:
+            k = keys[config]
+            changed = day_steps[k] != steps[k]
+            if alpha is None and not changed:
+                continue   # the same step under both rules: hpc44 holds these runs
+            for seed in FRESH_SEEDS:
+                label = run_label("t1", config, server_lr=day_steps[k] if changed else None, seed=seed) + (f"-sa{alpha:g}" if alpha is not None else "")
+                runs.append(Run(label, "t1", config, seed=seed, eval_split="test", satellite_alpha=alpha, server_lr=day_steps[k]))
+    notes = ("测试集，24 个仿真小时；种子 47 到 51（和 hpc44 一样，没有参与任何决定）。",
+             "HumAID 按全天平均选的步长（hpc38：我们的方法、按节点混合、只让强星训练从 100 变成 30）。这个选法是看了种子 42 到 46 以后提出来的，"
+             "所以在没用过的种子上复核。常规数据：步长变了的三个配置（静态分界、理想中心化在 hpc44）；面内数据差异 0.1：五个方法。",
+             "事先写下的预测：常规数据下，我们的方法对按节点混合、静态分界在结束时和全天平均都领先，和只让强星训练打平；"
+             "差异 0.1 时，我们的方法在结束时领先按节点混合、静态分界、只让强星训练（平均模型）。")
+    return Session("hpc46", "HumAID 按全天平均选步长，在没用过的种子上复核", tuple(runs), (), (), notes)
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
-            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45}
+            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46}
