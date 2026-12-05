@@ -73,6 +73,15 @@ def minutes(seconds):
     return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}" if seconds >= 3600 else f"{seconds // 60}:{seconds % 60:02d}"
 
 
+def steps_given(tuned_from, grids):
+    """The selected steps of ``grids`` (a session): from a JSON file of them (``{"task|config": step}``, written where
+    the grids were read once), or by reading the grids under the session root ``tuned_from`` (slow on the project
+    storage: every file lookup costs about 150 ms)."""
+    if str(tuned_from).endswith(".json"):
+        return {tuple(key.split("|")): value for key, value in json.loads(Path(tuned_from).read_text()).items()}
+    return R.steps_from(tuned_from, grids)
+
+
 def build_session(name, tuned_from=None):
     if name == "hpc3":
         if tuned_from is None:
@@ -229,13 +238,13 @@ def build_session(name, tuned_from=None):
             raise SystemExit("hpc55 takes its server steps from hpc54: give --tuned-from <root of the hpc54 session>")
         grids = S.hpc54()
         top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in grids.tunings}
-        return S.hpc55(R.steps_from(tuned_from, grids), top)
+        return S.hpc55(steps_given(tuned_from, grids), top)
     if name == "hpc53":
         if not tuned_from or "+" in str(tuned_from):
             raise SystemExit("hpc53 takes its server steps from hpc52: give --tuned-from <root of the hpc52 session>")
         grids = S.hpc52()
         top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in grids.tunings}
-        return S.hpc53(R.steps_from(tuned_from, grids), top)
+        return S.hpc53(steps_given(tuned_from, grids), top)
     if name == "hpc51":
         if not tuned_from or "+" in str(tuned_from):
             raise SystemExit("hpc51 reads the grids of hpc2, hpc4, hpc26, hpc28 and hpc32 and the seed-42 runs of the original baselines: "
