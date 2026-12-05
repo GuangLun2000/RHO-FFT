@@ -964,6 +964,47 @@ def test_the_served_average_period_changes_only_the_served_model(make, new_varia
         make(method="m7", variant="fo_mean,line,orbit_avg", served_periods=0.0)
 
 
+def test_pick_lets_the_forward_only_satellites_choose_the_served_model(make, new_variant_runs):
+    """pick: the probers also measure the served average on their probed batches (one forward pass per batch more on
+    the simulated clock), every replica serves the one of the two with the lower pooled loss, and evaluations repeat
+    that model's metrics as picked_*. Without the variant none of it appears."""
+    cfg = make(method="m7", variant="fo_mean,line,pick")
+    assert resolve("m7", ["fo_mean", "line", "pick"]).served_average   # the served average comes with it
+    summary = run(cfg)
+    assert summary["status"] == "COMPLETED"
+    plain_cfg, _ = new_variant_runs["m7 line avg"]
+    plain = {(row["round"], row["sid"]): row for row in read_jsonl(Path(plain_cfg.output) / "ledger.jsonl")}
+    first = [row for row in read_jsonl(Path(cfg.output) / "ledger.jsonl") if row["round"] == 0]
+    assert first and {row["sid"] for row in first} == {sid for (r, sid) in plain if r == 0}
+    for row in first:   # the same participants in the first round; only the forward-only ones spend more time
+        compare = float.__gt__ if row["kind"] == "Z" else float.__eq__
+        assert compare(float(row["tau_s"]), float(plain[0, row["sid"]]["tau_s"]))
+    rounds = read_jsonl(Path(cfg.output) / "rounds.jsonl")
+    assert rounds[0]["pick"]["measured"] == {} and any(row["pick"]["measured"] for row in rounds[1:])
+    choice = "average"
+    for row in rounds:
+        for group, measured in row["pick"]["measured"].items():
+            assert measured["examples"] > 0
+            expected = "replica" if measured["replica_loss"] < measured["average_loss"] else "average"
+            assert row["pick"]["chosen"][group] == expected
+        choice = row["pick"]["chosen"].get("0", choice)
+        row["choice_after"] = choice
+    evals = read_jsonl(Path(cfg.output) / "eval.jsonl")
+    after = {row["round"] + 1: row["choice_after"] for row in rounds}
+    for row in evals:
+        served = after.get(row["round"], "average")   # the initial evaluation: no choice yet
+        group = row["groups"][0]
+        assert group["picked"] == served
+        source = ("accuracy", "loss") if served == "replica" else ("averaged_accuracy", "averaged_loss")
+        assert (group["picked_accuracy"], group["picked_loss"]) == (group[source[0]], group[source[1]])
+        assert row["picked_accuracy"] == (row["accuracy"] if served == "replica" else row["averaged_accuracy"])
+    assert all("picked_accuracy" not in row for row in read_jsonl(Path(plain_cfg.output) / "eval.jsonl"))
+    assert all("pick" not in row for row in read_jsonl(Path(plain_cfg.output) / "rounds.jsonl"))
+    for variant in ("fo_mean,pick", "fo_mean,line,ztop,pick", "fo_mean,line,no_z,pick"):
+        with pytest.raises(ValueError):
+            make(method="m7", variant=variant)
+
+
 def test_a_warm_served_average_is_the_plain_mean_until_the_exponential_one_weighs_more():
     """served_warm: the first rounds are averaged with equal weights (the initial model drops out), then the average
     is the usual exponential one; without it the average is unchanged."""

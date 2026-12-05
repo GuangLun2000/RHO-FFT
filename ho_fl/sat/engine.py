@@ -16,10 +16,13 @@ Files written to the run directory:
     rounds.jsonl   one row per round; ``channels`` holds, block by block, how many participants sent a first-order
                    and a zeroth-order update, how large the two parts of the update were (``channel_statistics``)
                    and how far the first-order sum turned since the previous round (``fo_cos_prev``); ``search``
-                   holds what the step-length search of a variant with it found (``aggregate.advance``)
+                   holds what the step-length search of a variant with it found (``aggregate.advance``); ``pick``
+                   (variant ``pick``) the pooled losses the forward-only satellites measured at every replica and its
+                   served average, and the model every replica group serves after the round
     ledger.jsonl   one row per participation
     eval.jsonl     one row per evaluation; with the variant ``orbit_avg`` also the ``averaged_*`` metrics of the model
-                   a satellite would serve, the replicas averaged over about one orbital period (``Averages``)
+                   a satellite would serve, the replicas averaged over about one orbital period (``Averages``); with
+                   ``pick`` also the ``picked_*`` metrics of the one of the two each replica group serves
     summary.json   final metrics and the status: COMPLETED, or DIVERGED when values stopped being finite
     status.json    RUNNING / COMPLETED / DIVERGED / FAILED, as for upstream runs (the run harness reads it)
 
@@ -129,12 +132,15 @@ class Averages:
 
 
 AVERAGED = ("averaged_accuracy", "averaged_macro_f1", "averaged_loss")
+PICKED = ("picked_accuracy", "picked_macro_f1", "picked_loss")
 
 
-def evaluate(b, groups, initial, rounds_done, cfg, final=False, averages=None):
+def evaluate(b, groups, initial, rounds_done, cfg, final=False, averages=None, chosen=None):
     """One evaluation row: every replica group on the evaluation set, their plane-weighted mean and how far the
     replicas are apart. The last evaluation of a test run uses the whole split (HumAID curves use a subset). With
-    ``averages`` (variant ``orbit_avg``) every group's served average is evaluated on the same examples too."""
+    ``averages`` (variant ``orbit_avg``) every group's served average is evaluated on the same examples too. With
+    ``chosen`` (variant ``pick``: group -> "replica" or "average", the average where a group has no choice yet) the
+    metrics of the model each group serves are repeated as ``picked_*``; nothing more is evaluated."""
     indices = b.final_indices if final else b.curve_indices
     started, rows = time.perf_counter(), []
     for group in groups.ids:
@@ -149,6 +155,9 @@ def evaluate(b, groups, initial, rounds_done, cfg, final=False, averages=None):
             restore(b.params, averages.state(group))
             served = b.evaluate(b.eval_split, indices)
             row.update(zip(AVERAGED, (served["accuracy"], served["macro_f1"], served["loss"])))
+            if chosen is not None:
+                row["picked"] = chosen.get(group, "average")
+                row.update(zip(PICKED, (row[key] for key in (("accuracy", "macro_f1", "loss") if row["picked"] == "replica" else AVERAGED))))
         rows.append(row)
     weight = {row["group"]: len(row["planes"]) / groups.planes for row in rows}
     result = {"round": rounds_done, "sim_hours": rounds_done * cfg.round_s / 3600, "split": b.eval_split,
@@ -156,7 +165,7 @@ def evaluate(b, groups, initial, rounds_done, cfg, final=False, averages=None):
               "count": metrics["count"], "groups": rows, "replica_groups": len(rows),
               "replica_difference": replica_difference(groups, initial), "wall_s": None}
     for key in ("accuracy", "macro_f1", "loss") + (("held_out_accuracy", "held_out_macro_f1") if b.held_out_indices else ()) + \
-            (AVERAGED if averages is not None else ()):
+            (AVERAGED if averages is not None else ()) + (PICKED if averages is not None and chosen is not None else ()):
         result[key] = sum(weight[row["group"]] * row[key] for row in rows)
     result["wall_s"] = time.perf_counter() - started
     return result
@@ -193,6 +202,8 @@ def run(cfg):
         # The served model of the variant orbit_avg: an average whose time constant is one orbital period (served_periods).
         averages = (Averages(groups, math.exp(-cfg.round_s / (cfg.served_periods * trace.meta["period_s"])), warm=cfg.served_warm)
                     if method.served_average else None)
+        # Variant pick: the model every replica group serves, as the forward-only satellites last chose it.
+        chosen = {} if method.serve_pick else None
         cuda = torch.device(cfg.device).type == "cuda"
         config = {**cfg.to_dict(), "rounds": cfg.rounds, "method_label": method.label, "method_switches": asdict(method),
                   "task_model": b.task.model, "task_dataset": b.task.dataset, "depth": b.task.depth, "cuts": b.cuts,
@@ -215,7 +226,9 @@ def run(cfg):
                                     if method.momentum else "")
                                  + ("; every row of the head divided by the participants that saw its class" if method.head_rows else "")
                                  + ("; evaluations also read the served model, every replica averaged over one orbital period "
-                                    "(training never reads it)" if method.served_average else ""),
+                                    "(training never reads it)" if method.served_average else "")
+                                 + ("; the forward-only satellites also measure the served average on their probed batches and every "
+                                    "replica serves the one of the two with the lower pooled loss (picked_*)" if method.serve_pick else ""),
                   "direction_seed_scheme": "stable_seed(seed, model, round, sid, 'zo_master')",
                   "lottery_seed_scheme": "stable_seed(seed, 'sat-lottery', round, sid) / 2**32",
                   "torch_version": torch.__version__, "cuda_version": torch.version.cuda,
@@ -228,10 +241,11 @@ def run(cfg):
             indices = b.final_indices if final else b.curve_indices
             print(f"EVALUATING at round {rounds_done}/{cfg.rounds}: {b.split_size(b.eval_split) if indices is None else len(indices)} examples of the "
                   f"{b.eval_split} split, {len(groups.ids)} replica group(s)", flush=True)
-            row = evaluate(b, groups, initial, rounds_done, cfg, final, averages)
+            row = evaluate(b, groups, initial, rounds_done, cfg, final, averages, chosen)
             append_jsonl(out / "eval.jsonl", row)
             extra = f" | held-out accuracy {100 * row['held_out_accuracy']:.2f}%" if "held_out_accuracy" in row else ""
             extra += f" | served average {100 * row['averaged_accuracy']:.2f}%" if "averaged_accuracy" in row else ""
+            extra += f" | picked {100 * row['picked_accuracy']:.2f}%" if "picked_accuracy" in row else ""
             print(f"EVAL {row['sim_hours']:5.1f} h (round {rounds_done}/{cfg.rounds}) | {row['split']} accuracy {100 * row['accuracy']:.2f}% | "
                   f"macro-F1 {row['macro_f1']:.4f} | loss {row['loss']:.4f}{extra} | {row['replica_groups']} replica group(s) | "
                   f"{row['scope']} | {row['wall_s']:.1f} s", flush=True)
@@ -261,6 +275,7 @@ def run(cfg):
             participants = sorted(sid for sid, decision in decisions.items() if decision.participate)
             # Local training, each participant from the replica of its plane.
             reports, probes, seconds, seen, mark = {}, {}, {}, {}, _clock(cuda)
+            tallies = {}   # variant pick: group -> [loss at the replica, loss at its served average, examples], pooled
             for sid in participants:
                 group = groups.of_plane(roles.plane(sid))
                 # With the step-length search nobody estimates a gradient along random directions: the satellites
@@ -272,6 +287,13 @@ def run(cfg):
                     measured = reports[sid].batches[:method.probe_batches] if method.probe_batches else reports[sid].batches
                     probes[sid] = probe_step(b, groups.state(group), groups.step(group), measured,
                                              points=PROBE_POINTS_BACK if method.back else PROBE_POINTS)
+                    if method.serve_pick:   # the same batches at the served average: which of the two models serves better
+                        served = probe_step(b, averages.state(group), {}, measured, points=(0.0,))
+                        here = (PROBE_POINTS_BACK if method.back else PROBE_POINTS).index(0.0)
+                        tally = tallies.setdefault(group, [0.0, 0.0, 0])
+                        tally[0] += probes[sid]["losses"][here]
+                        tally[1] += served["losses"][0]
+                        tally[2] += served["examples"]
                 if method.head_rows:   # the classes of the examples the participant trained on in this round
                     used = torch.as_tensor([i for batch in reports[sid].batches for i in batch], dtype=torch.long)
                     labels = b.data["train"]["labels"]
@@ -316,6 +338,13 @@ def run(cfg):
                 break
             if averages is not None:
                 averages.update(groups)
+            picked = None
+            if chosen is not None:
+                for group, (replica_loss, average_loss, _) in tallies.items():
+                    chosen[group] = "replica" if replica_loss < average_loss else "average"   # a loss that is not a number: the average
+                picked = {"measured": {str(group): {"replica_loss": tally[0] / tally[2], "average_loss": tally[1] / tally[2], "examples": tally[2]}
+                                       for group, tally in tallies.items() if tally[2]},
+                          "chosen": {str(group): chosen.get(group, "average") for group in groups.ids}}
             aggregated = _clock(cuda)
             # Energy: what the participants computed and what every satellite sent; then the batteries.
             compute = np.zeros(roles.count)
@@ -380,7 +409,7 @@ def run(cfg):
                                 for kind in CLASSES},
                 "task_loss": round_loss, "channels": _finite_or_none(channels) if spec else channels,
                 "search": _finite_or_none(search) if spec else search, "wall_s": logged - round_started,
-                **({"faults": fault_log} if spec else {}),
+                **({"faults": fault_log} if spec else {}), **({"pick": _finite_or_none(picked)} if chosen is not None else {}),
                 # Where the round's wall time went: local training, the network model (CPU), replay and aggregation, logging.
                 "wall_parts_s": {"train": trained - round_started, "deliver": delivered - trained,
                                  "aggregate": aggregated - delivered, "log": logged - aggregated}})

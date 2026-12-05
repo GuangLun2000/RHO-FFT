@@ -120,7 +120,7 @@ DATA_VARIANTS = ("zonly",)           # another partition of the data (section 7.
 # the overall mix, "apart" makes the planes very different (datasets.PLANE_MIX); level two stays as it is.
 PLANE_MIXES = ("alike", "apart")
 METHOD_VARIANTS = ("fo_mean", "zo_zeroed", "line", "line_b", "mom50", "mom90", "head_rows", "fo_only", "no_z", "ztop", "fill",
-                   "hmore", "hless", "hless2", "restart", "trend", "back", "fo_shrink", "orbit_avg", "probe1")   # ho_fl.sat.methods.VARIANTS
+                   "hmore", "hless", "hless2", "restart", "trend", "back", "fo_shrink", "orbit_avg", "probe1", "pick")   # ho_fl.sat.methods.VARIANTS
 VARIANTS = DATA_VARIANTS + METHOD_VARIANTS            # the remaining variants of section 6.7 follow with E2
 
 

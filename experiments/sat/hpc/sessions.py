@@ -3084,6 +3084,34 @@ def hpc79(steps):
     return Session("hpc79", "HumAID 上推理芯片卫星的数据最多能带来多少（反传最上面几层）", tuple(runs), (), (), notes)
 
 
+
+# --- hpc80: the forward-only satellites choose the served model (2026-12-05, evening; prepared, not run) -----------------
+CONFIGS.update({
+    "all_pick_avg": ("m7", "line,orbit_avg,pick", "修订后的方法（一阶部分除以全部参与者），推理芯片卫星还用前向比较训练中的模型和平均模型、选对外用哪个"),
+})
+
+
+def hpc80(steps):
+    """The forward-only satellites choose the served model (variant ``pick``): our method as in the main comparison,
+    with the probers also measuring the served average on their probed batches; every replica serves the one of the
+    two models with the lower pooled loss. Training differs from the main comparison only where the extra forward pass
+    per batch changes a participation (deadline, battery), so each run is read twice: its picked model against its own
+    served average (the same training), and against the main comparison's run of the same seed. The offline estimate
+    (晚间总结 section 4.4, test loss as the measure) was +0.7 to +1.5 points of all-day mean. RESISC45 with the head
+    rule, EuroSAT, HumAID; test, a day, seeds 42 to 46, the main comparison's steps (``steps`` as for hpc72)."""
+    keys = [(task, model_key("revised_all", task == "t3")) for task in CHIP_TASKS]
+    missing = sorted(key for key in keys if key not in steps)
+    if missing:
+        raise KeyError(f"no server step for {missing}: give the main comparison's steps")
+    runs = [Run(run_label(task, "all_pick_avg", head_rows=task == "t3", seed=seed), task, "all_pick_avg", seed=seed, eval_split="test",
+                head_rows=task == "t3", server_lr=steps[task, model_key("revised_all", task == "t3")])
+            for task in CHIP_TASKS for seed in SEEDS]
+    notes = ("推理芯片卫星选对外用哪个模型：测步长的推理芯片卫星在同样的批次上再算一次平均模型（一个轨道周期的平均）的损失，"
+             "每个副本对外用两者里损失更低的那个；训练不读这个选择。每批多一次前向，只在它改变某次参与（截止时间、电量）时训练才和主实验不同。",
+             "每次运行读两遍：选出的模型对它自己的平均模型（同一次训练），以及对主实验同种子的运行。离线估计（晚间总结 4.4，用测试损失代替）全天平均高 0.7 到 1.5 个点。"
+             "RESISC45（分类头平均）、EuroSAT、HumAID；测试集，24 个仿真小时，种子 42 到 46，用主实验的步长。")
+    return Session("hpc80", "推理芯片卫星选对外用哪个模型", tuple(runs), (), (), notes)
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
@@ -3092,4 +3120,4 @@ SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5
             "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58,
             "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63, "hpc64": hpc64, "hpc65": hpc65, "hpc66": hpc66, "hpc67": hpc67,
             "hpc68": hpc68, "hpc69": hpc69, "hpc70": hpc70, "hpc71": hpc71, "hpc72": hpc72, "hpc73": hpc73, "hpc74": hpc74, "hpc75": hpc75, "hpc76": hpc76, "hpc77": hpc77,
-            "hpc78": hpc78, "hpc79": hpc79}
+            "hpc78": hpc78, "hpc79": hpc79, "hpc80": hpc80}

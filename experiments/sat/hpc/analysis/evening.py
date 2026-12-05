@@ -1,13 +1,14 @@
 """The sessions of 2026-12-05 evening (hpc67 to hpc79): every comparison they were run for, as paired contrasts over
 seeds (acc.contrast), with the helpers of afternoon.py. Reads every session folder under HPC_RESULTS.
 Section R: what the forward-only satellites add and could add (the zeroth-order question; hpc79 and earlier runs).
-Usage: HPC_RESULTS=<merged folder> python evening.py [section ...]   (sections: I J K L M N O P Q R; default all)"""
+Section S: the forward-only satellites choose the served model (hpc80, variant pick).
+Usage: HPC_RESULTS=<merged folder> python evening.py [section ...]   (sections: I J K L M N O P Q R S; default all)"""
 import glob, json, os, re, statistics, sys
 
 import afternoon as A
 
 S42 = A.S42
-WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("IJKLMNOPQR")
+WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("IJKLMNOPQRS")
 VISION_ROWS = {"t3": "-hr", "t6": "-hr"}
 NAMES = {"t1": "HumAID（Qwen2.5-1.5B）", "t2": "EuroSAT", "t3": "RESISC45（分类头平均）", "t4": "HumAID（SmolLM3-3B）",
          "t5": "HumAID（Qwen2.5-3B）", "t6": "RESISC45（ViT-L/16，分类头平均）", "t7": "HumAID（Qwen2.5-0.5B）"}
@@ -256,8 +257,45 @@ def section_r():
         print(f"| {step:g} | " + " | ".join(cells) + " |")
 
 
+def picked(label, key="picked_accuracy", day=False):
+    """``reading`` for the model the forward-only satellites chose (eval rows of variant pick): {seed: value}."""
+    result = {}
+    for seed in S42:
+        run = A.run_of(label.format(s=seed))
+        rows = A.T.curve(run) if run is not None else []
+        if not rows or key not in rows[-1]:
+            continue
+        result[seed] = 100 * (statistics.mean(r[key] for r in rows[1:]) if day else rows[-1][key])
+    return result
+
+
+def section_s():
+    print("\n## S hpc80：推理芯片卫星选对外用哪个模型（变体 pick）")
+    for task, rows in MAIN:
+        label, main = f"{task}-all_pick_avg{rows}-s{{s}}", f"{task}-all_avg{rows}-s{{s}}"
+        print(f"\n#### {NAMES[task]}（种子 42 到 46；同一次运行里选出的模型、平均模型、训练中的模型，以及主实验同种子的平均模型）\n")
+        print("| 读法 | 选出的模型 | 同一次运行的平均模型 | 同一次运行的训练中模型 | 主实验的平均模型 |")
+        print("| --- | --- | --- | --- | --- |")
+        for word, day in (("一天结束", False), ("全天平均", True)):
+            print(f"| {word} | {A.fmt(picked(label, day=day))} | {A.fmt(picked(label, 'averaged_accuracy', day))} | "
+                  f"{A.fmt(picked(label, 'accuracy', day))} | {A.fmt(A.values(main, S42, True, day=day))} |")
+        for word, day in (("一天结束", False), ("全天平均", True)):
+            line(f"{word}：选出的模型减同一次运行的平均模型", picked(label, day=day), picked(label, "averaged_accuracy", day))
+            line(f"{word}：选出的模型减主实验的平均模型", picked(label, day=day), A.values(main, S42, True, day=day))
+        shares, runs_seen = [], []
+        for seed in S42:
+            run = A.run_of(label.format(s=seed))
+            if run is None:
+                continue
+            runs_seen.append(run.parent.parent.name)
+            chosen = [r["pick"]["chosen"].get("0") for r in map(json.loads, open(run / "rounds.jsonl")) if r.get("pick")]
+            shares.append(sum(c == "replica" for c in chosen) / len(chosen))
+        if shares:
+            print(f"- 选了训练中模型的轮次：{'、'.join(f'{100 * x:.0f}%' for x in shares)}（{','.join(sorted(set(runs_seen)))}）")
+
+
 if __name__ == "__main__":
     for key, function in (("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o), ("P", section_p),
-                          ("Q", section_q), ("R", section_r)):
+                          ("Q", section_q), ("R", section_r), ("S", section_s)):
         if key in WHICH:
             function()

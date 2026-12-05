@@ -112,6 +112,8 @@ def decide(r, view, budget, timeline, batteries, method, cfg, backend, roles, of
 
         def seconds(cut, lit=sunlit):
             extra = cfg.E * cfg.q if method.zo_search and method.prober == "backbone" and runs_zo(cut) else 0
+            if method.serve_pick and runs_zo(cut):   # variant pick: every probed batch once more, at the served average
+                extra += method.probe_batches or cfg.E
             return compute_time_s(kind, lit, cut, task.depth, cfg.E, cfg.q, runs_zo(cut), cfg.t_fwd, cfg.slowdown, extra)
 
         powered = seconds(cut) is not None

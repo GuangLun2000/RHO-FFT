@@ -165,12 +165,12 @@ def fake_steps55():
                                      S.SESSIONS["hpc59"](*fake_steps53()), S.SESSIONS["hpc60"](*fake_steps55()), S.hpc61(), S.hpc62(), S.hpc63(*fake_steps63()), S.hpc64(), S.hpc65(*fake_steps65()), S.hpc66(), S.hpc67({("t4", "all_avg"): 55.0, ("t4", "all_nosearch_avg"): 100.0}),
                                      S.hpc68(), S.hpc69(*fake_steps_from(S.hpc68(), ("t6", "ideal+hr"))), S.hpc70(),
                                      S.hpc71(*fake_steps_from(S.hpc70(), ("t2", S.small_key("ground", False)))), S.hpc72(fake_chip_steps()), S.hpc73(fake_chip_steps()), S.hpc74(fake_chip_steps()), S.hpc75(fake_chip_steps()), S.hpc76(fake_chip_steps()), S.hpc77(fake_chip_steps()), S.hpc78(fake_mix_steps()),
-                                     S.hpc79(fake_chip_steps())],
+                                     S.hpc79(fake_chip_steps()), S.hpc80(fake_chip_steps())],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
                               "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48", "hpc49", "hpc50", "hpc51",
                               "hpc52", "hpc53", "hpc54", "hpc55", "hpc56", "hpc57", "hpc58", "hpc59", "hpc60", "hpc61", "hpc62", "hpc63", "hpc64", "hpc65", "hpc66", "hpc67",
-                              "hpc68", "hpc69", "hpc70", "hpc71", "hpc72", "hpc73", "hpc74", "hpc75", "hpc76", "hpc77", "hpc78", "hpc79"])
+                              "hpc68", "hpc69", "hpc70", "hpc71", "hpc72", "hpc73", "hpc74", "hpc75", "hpc76", "hpc77", "hpc78", "hpc79", "hpc80"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -727,3 +727,15 @@ def test_the_ceiling_of_the_forward_only_channel_on_humaid():
         assert not method.probes(cfg.spec.ladder[-2], cfg.spec.depth) and cfg.spec.ladder[-2] < cfg.spec.depth
     with pytest.raises(KeyError):
         S.hpc79({})
+
+
+def test_the_forward_only_satellites_choose_the_served_model_in_a_session_of_their_own():
+    """hpc80: our method with pick on the three tasks at the main comparison's steps; the variant brings the served
+    average with it."""
+    picked = S.hpc80(fake_chip_steps())
+    assert len(picked.runs) == 15 and {"t3-all_pick_avg-hr-s42", "t1-all_pick_avg-s46"} <= {run.label for run in picked.runs}
+    for run in picked.runs:
+        method = resolve("m7", SatConfig(**run.fields()).resolve().variants)
+        assert method.serve_pick and method.served_average and method.zo_search and method.fo_average == "all"
+    with pytest.raises(KeyError):
+        S.hpc80({})

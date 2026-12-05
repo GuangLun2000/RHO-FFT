@@ -123,6 +123,19 @@ Variant added on 2026-12-05, from the step grids of hpc2 and hpc4 (colab_results
                 blocks (the highest cut of the ladder below the model depth: 9 of 12 ViT blocks, 24 of 28 Qwen
                 blocks), so that their data can reach the features and not only the head. The brief models them as
                 inference chips without backpropagation; results with it answer "what if they could", nothing more.
+
+Variant added on 2026-12-05, evening (colab_results_feedback/5_HPC_resluts_2/晚间总结.md, section 4):
+
+    pick        with a search of the forward-only satellites (``line``) and the served average (implied): those
+                satellites also evaluate their probed batches at the served average of their replica, and every
+                replica serves whichever of the two models (itself or its average over one orbital period) had the
+                lower pooled loss in the round's measurements; a group without measurements keeps its last choice
+                (at first the average). Training never reads the choice; evaluations report the chosen model next to
+                the two others (``picked_*``). Each prober spends one forward pass per measured batch more. Why: the
+                forward-only satellites' data add next to no accuracy even with exact gradients (hpc10, hpc79), and
+                forward passes measure a few numbers well; picking, at every evaluation, the model with the lower test
+                loss raised the all-day mean of the main comparison's runs by 0.7 to 1.5 points (offline). The
+                measurements are taken next to the probes and are not reached by the faults of E3.
 """
 from dataclasses import dataclass, replace
 
@@ -157,6 +170,7 @@ class Method:
     served_average: bool = False   # evaluations also read every replica averaged over one orbital period (variant "orbit_avg")
     probe_batches: int = 0    # with a search: the prober measures on this many of its participation's batches; 0: all E
                               # (variant "probe1": the first; the simulated clock and energy still charge the whole probe)
+    serve_pick: bool = False  # with a search: the probers also measure the served average; each replica serves the lower (variant "pick")
 
     @property
     def upstream_rule(self):
@@ -204,6 +218,7 @@ VARIANTS = {
     "fo_shrink": {"fo_average": "shrunk"},
     "orbit_avg": {"served_average": True},
     "probe1": {"probe_batches": 1},
+    "pick": {"serve_pick": True, "served_average": True},
 }
 # Variants that cannot be combined: two searches, two fixed coefficients, and a fixed coefficient on a search whose
 # extension is switched off (``zo_zeroed`` with a search leaves the extension out; which of the two would hold?).
@@ -230,6 +245,9 @@ def resolve(key, variants=()):
     if "back" in chosen and not (searched and "trend" not in chosen and not any(name in chosen for name in ("mom50", "mom90", "zo_zeroed"))):
         raise ValueError("Variant 'back' lets a search take back part of the last step: it needs a search whose extension is used "
                          "(no fixed coefficient, no zo_zeroed) and is not combined with trend")
+    if "pick" in chosen and not ("line" in chosen and not any(name in chosen for name in ("ztop", "no_z"))):
+        raise ValueError("Variant 'pick' lets the forward-only satellites that probe the step choose the served model: it needs line "
+                         "and forward-only satellites that probe (no ztop, no no_z)")
     if "probe1" in chosen and not searched:
         raise ValueError("Variant 'probe1' shortens the probes of a step-length search: it needs line or line_b")
     if "fo_only" in chosen and any(name in chosen for name in ("zo_zeroed", "line_b")):
