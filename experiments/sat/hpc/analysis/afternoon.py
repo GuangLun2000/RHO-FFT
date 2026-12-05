@@ -1,7 +1,7 @@
-"""The sessions of 2026-12-05 afternoon (hpc49 to hpc63): every comparison they were run for, as paired contrasts over
+"""The sessions of 2026-12-05 afternoon (hpc49 to hpc65): every comparison they were run for, as paired contrasts over
 seeds (acc.contrast). Reads every session folder under HPC_RESULTS (point it at a folder that holds the morning's and
 the afternoon's sessions). The served average where both runs record it, else the replica, as each line says.
-Usage: HPC_RESULTS=<merged folder> python afternoon.py [section ...]   (sections: A B C D E F G; default all)"""
+Usage: HPC_RESULTS=<merged folder> python afternoon.py [section ...]   (sections: A B C D E F G H; default all)"""
 import io, contextlib, glob, statistics, sys
 from pathlib import Path
 with contextlib.redirect_stdout(io.StringIO()):
@@ -10,7 +10,7 @@ import acc
 
 R = T.R
 S42, S47, S10 = range(42, 47), range(47, 52), range(42, 52)
-WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("ABCDEFG")
+WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("ABCDEFGH")
 
 
 def run_of(label):
@@ -203,8 +203,26 @@ def section_g():
                 print(f"- 10 个本地步减 5 个本地步：{contrast_cell(more, base)}")
 
 
+def section_h():
+    print("\n## H hpc64、hpc65：我们的方法在不同本地步数下（2、3、5、10 步）")
+    for task, rows, name in (("t3", "-hr", "RESISC45（分类头平均）"), ("t2", "", "EuroSAT"), ("t1", "", "HumAID")):
+        for day in (False, True):
+            table(f"H {name}（平均模型，种子 42 到 46）",
+                  [(f"我们的方法，{e} 个本地步", f"{task}-all_avg{rows}-e{e}-s{{s}}") for e in (2, 3, 10)]
+                  + [("只让强星训练（5 步，计算和我们的 2 步相当）", f"{task}-backbone_avg{rows}-s{{s}}"),
+                     ("HO-FL 加强版，3 个地面站（5 步，计算和我们的 3 步相当）", f"{task}-ground_line_avg-3gs{rows}-s{{s}}")],
+                  "我们的方法（5 步）", f"{task}-all_avg{rows}-s{{s}}", S42, True, day=day)
+            two, three = values(f"{task}-all_avg{rows}-e2-s{{s}}", S42, True, day=day), values(f"{task}-all_avg{rows}-e3-s{{s}}", S42, True, day=day)
+            strong = values(f"{task}-backbone_avg{rows}-s{{s}}", S42, True, day=day)
+            ground = values(f"{task}-ground_line_avg-3gs{rows}-s{{s}}", S42, True, day=day)
+            if two and strong:
+                print(f"- 我们的方法 2 步减只让强星训练（计算相当）：{contrast_cell(two, strong)}")
+            if three and ground:
+                print(f"- 我们的方法 3 步减 3 个地面站的地面版（计算相当）：{contrast_cell(three, ground)}")
+
+
 if __name__ == "__main__":
     for key, function in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d), ("E", section_e), ("F", section_f),
-                          ("G", section_g)):
+                          ("G", section_g), ("H", section_h)):
         if key in WHICH:
             function()

@@ -27,11 +27,13 @@ SEEDS = range(42, 47)
 # with the step search on one batch (hpc56)
 ROWS = B.ROWS[:2] + (("all_probe1_avg", "我们的方法，只在一个批次上测步长", "混合阶（按层、跟着轨道）"),
                      ("all_noz_avg", "我们的方法，去掉推理芯片卫星", "混合阶（按层、跟着轨道）")) + B.ROWS[2:]
-# The strong satellites alone at 14 local steps per participation (hpc57, hpc58) and the ground server with three
-# stations at 10 (hpc62, hpc63), each after its row at 5 steps
-MORE_STEPS = {"backbone_avg": ("backbone_avg-e14", "只让强星训练，每次参与 14 个本地步", "纯一阶"),
-              "ground_line_avg-3gs": ("ground_line_avg-3gs-e10", "HO-FL 加我们的步长搜索和平均模型（3 个地面站），每次参与 10 个本地步", "混合阶（按层、固定）")}
-ROWS = tuple(row for config_row in ROWS for row in ((config_row,) + ((MORE_STEPS[config_row[0]],) if config_row[0] in MORE_STEPS else ())))
+# Other numbers of local steps per participation, each after its row at 5 steps: our method at 2, 3 and 10 (hpc64,
+# hpc65), the strong satellites alone at 14 (hpc57, hpc58), the ground server with three stations at 10 (hpc62, hpc63)
+LADDER = (2, 3, 10)
+MORE_STEPS = {"all_avg": tuple((f"all_avg-e{e}", f"我们的方法，每次参与 {e} 个本地步", "混合阶（按层、跟着轨道）") for e in LADDER),
+              "backbone_avg": (("backbone_avg-e14", "只让强星训练，每次参与 14 个本地步", "纯一阶"),),
+              "ground_line_avg-3gs": (("ground_line_avg-3gs-e10", "HO-FL 加我们的步长搜索和平均模型（3 个地面站），每次参与 10 个本地步", "混合阶（按层、固定）"),)}
+ROWS = tuple(row for config_row in ROWS for row in ((config_row,) + MORE_STEPS.get(config_row[0], ())))
 
 
 TASKS = B.TASKS + (("HumAID（SmolLM3-3B）", "t4-{c}-s{s}"),)   # hpc55: our method, three in-orbit baselines, the ideal, zeroth-order flooding
@@ -296,10 +298,15 @@ def figure(result, path):
              "static_all_avg": "static cut +search", "full": "brief's full method", "ground_line_avg": "HO-FL ground +search",
              "ground_line_avg-3gs": "HO-FL ground +search 3gs", "ground": "HO-FL ground", "ground-3gs": "HO-FL ground 3gs",
              "per_node_brief": "HDO (by node)", "neighbour": "DFedSat (neighbours)", "zo_flood": "ZO flooding",
-             "backbone_avg-e14": "backbone only, 14 local steps", "ground_line_avg-3gs-e10": "HO-FL ground +search 3gs, 10 steps", "all_probe1_avg": "ours, probe on 1 batch", "all_noz_avg": "ours without Z"}
+             "backbone_avg-e14": "backbone only, 14 local steps", "ground_line_avg-3gs-e10": "HO-FL ground +search 3gs, 10 steps",
+             **{f"all_avg-e{e}": f"ours, {e} local steps" for e in LADDER}, "all_probe1_avg": "ours, probe on 1 batch", "all_noz_avg": "ours without Z"}
     for ax, (task, block) in zip(axes, result.items()):
+        ladder = sorted((row["seconds_shared"] / 60, row["accuracy"]) for row in block["rows"]
+                        if row["config"] == "all_avg" or row["config"].startswith("all_avg-e"))
+        if len(ladder) > 1:   # our method at every number of local steps, joined in order of compute
+            ax.plot([x for x, _ in ladder], [y for _, y in ladder], color="crimson", linewidth=1, alpha=0.6, zorder=2)
         for row in block["rows"]:
-            ours = row["config"] == "all_avg"
+            ours = row["config"] == "all_avg" or row["config"].startswith("all_avg-e")
             if row["config"] == "ideal_avg":   # a central reference, not a constellation
                 continue
             ax.scatter(row["seconds_shared"] / 60, row["accuracy"], s=60 if ours else 30, color="crimson" if ours else "0.35", zorder=3)
