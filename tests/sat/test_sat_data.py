@@ -186,7 +186,43 @@ def test_forward_only_variant_of_eurosat():
     assert manifest["unused_indices"] == []
 
 
+def test_the_mix_of_the_planes_changes_level_one_only():
+    """plane_mix: "alike" gives every plane the overall mix, "apart" makes the planes differ more than the default;
+    sizes and level two are kept, and without the argument the partition is the default one, byte for byte."""
+    for data, task in ((humaid_shaped(), "t1"), (eurosat_shaped(), "t2")):
+        default = build_manifest(TASKS[task], data, 42)
+        assert json.dumps(build_manifest(TASKS[task], data, 42, plane_mix=""), sort_keys=True) == json.dumps(default, sort_keys=True)
+        assert "plane_mix" not in default["parameters"]
+        alike, apart = (build_manifest(TASKS[task], data, 42, plane_mix=mix) for mix in ("alike", "apart"))
+        skew = [manifest_statistics(manifest)["tv_plane_to_overall"] for manifest in (alike, default, apart)]
+        assert skew[0] < 0.1 < skew[1] < skew[2]
+        for manifest, mix in ((alike, "alike"), (apart, "apart")):
+            assert manifest["parameters"]["plane_mix"] == mix and manifest["partition_sha256"] != default["partition_sha256"]
+            assert manifest["examples_per_satellite"] == default["examples_per_satellite"] and len(manifest["satellites"]) == 120
+    humaid = humaid_shaped()
+    alike, apart = (build_manifest(TASKS["t1"], humaid, 42, plane_mix=mix) for mix in ("alike", "apart"))
+    main = {plane: sum(HUMAID_TRAIN[e] for e in range(19) if e % 12 == plane) for plane in range(12)}
+    assert all(entry["main_taken"] == 0 for entry in alike["plane_summary"]) and alike["parameters"]["main_share"] == 0.0
+    assert [entry["main_taken"] for entry in apart["plane_summary"]] == [min(4460, main[plane]) for plane in range(12)]
+    assert build_manifest(TASKS["t2"], eurosat_shaped(), 42, plane_mix="apart")["parameters"]["plane_alpha"] == 0.1
+    assert build_manifest(TASKS["t2"], eurosat_shaped(), 42, plane_mix="alike")["parameters"]["plane_alpha"] is None   # the overall mix
+    with pytest.raises(ValueError):
+        build_manifest(TASKS["t1"], humaid, 42, plane_mix="mixed")
+
+
 # --- the tiny assets through the loaders --------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("task", ["t1", "t2"])
+def test_a_mix_of_the_planes_has_a_partition_file_of_its_own(task, assets):
+    cfg, default = SatConfig(**assets[task], plane_mix="apart").resolve(), SatConfig(**assets[task]).resolve()
+    data = load_task_data(cfg)
+    manifest = load_manifest(cfg, data)[0]
+    assert cfg.manifest_path.name == default.manifest_path.name.replace("-base-", "-base-apart-") and manifest["parameters"]["plane_mix"] == "apart"
+    assert manifest["partition_sha256"] != load_manifest(default, data)[0]["partition_sha256"]
+    with pytest.raises(ValueError):   # the file of one mix is not read as another's
+        load_manifest(replace(cfg, plane_mix="alike", manifest=str(cfg.manifest_path)), data)
+    with pytest.raises(ValueError):
+        SatConfig(**assets[task], plane_mix="mixed").resolve()
 
 @pytest.mark.parametrize("task", ["t1", "t2"])
 def test_manifest_file_of_a_run(task, assets):

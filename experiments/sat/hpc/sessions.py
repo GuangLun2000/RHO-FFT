@@ -110,6 +110,10 @@ CLASS_PATTERNS = {0: "BZZZZZZZZZ", 2: "BZZHZZZHZZ", 4: "BZHZHZHZHZ", 7: "BHHZHHH
 
 SCENARIO_WORDS = {"s3": "24 个轨道面 × 每面 10 颗 = 240 颗，其他和 s1 相同", "s4": "6 个轨道面 × 每面 10 颗 = 60 颗，其他和 s1 相同"}
 SCENARIO_SIZE = {"s3": 2.0, "s4": 0.5}   # how many times s1's participants a round has
+# How alike the planes' data are (Run.plane_mix): a group-key part in plain words, and the run's description.
+PLANE_MIX_WORDS = {"alike": "各轨道面的数据几乎一样", "apart": "各轨道面的数据差异很大"}
+PLANE_MIX_DETAIL = {"alike": "各轨道面的数据几乎一样（HumAID 每面不再按事件取数据，图像任务每面的类别比例和全部数据一样；原来 70% 取自本面的事件、类别先验取 Dirichlet(0.5)）",
+                    "apart": "各轨道面的数据差异很大（HumAID 每面尽量全部取自本面的事件，图像任务每面的类别先验取 Dirichlet(0.1)；原来 70%、Dirichlet(0.5)）"}
 
 # Wall minutes of a run of 24 simulated hours on one GPU by itself (Zenith MI355X, 2026-12-04, without the start-up;
 # HumAID from the A100 estimate of docs/reports/P-S4.md). Only the order of the queue and the projection depend on it.
@@ -150,6 +154,7 @@ class Run:
     rf_gain: float = None         # antenna gain of the radios between satellites, dBi at each end; None keeps SatConfig's 20
     solar: float = None           # the solar input of every satellite multiplied by this; None keeps config.CLASS_SPECS
     gpus: int = None              # GPU satellites in a plane besides its root (CLASS_PATTERNS), the rest inference-chip ones; None keeps 4
+    plane_mix: str = ""           # how alike the planes' data are (SatConfig.plane_mix, PLANE_MIX_WORDS); empty keeps the default skew
 
     @property
     def method(self):
@@ -188,6 +193,8 @@ class Run:
             values["solar_scale"] = self.solar
         if self.gpus is not None:
             values["class_pattern"] = CLASS_PATTERNS[self.gpus]
+        if self.plane_mix:
+            values["plane_mix"] = self.plane_mix
         if self.chip_speed is not None:
             values["slowdown"] = {kind: slow / (1.0 if kind == "B" else self.chip_speed) for kind, slow in DEFAULT_SLOWDOWN.items()}
         if self.q is not None:
@@ -236,16 +243,19 @@ class Run:
             extra.insert(0, f"太阳能输入是原来的 {self.solar:g} 倍")
         if self.gpus is not None:
             extra.insert(0, f"每个轨道面除强星外有 {self.gpus} 颗 GPU 卫星、{9 - self.gpus} 颗推理芯片卫星（原来 4 颗和 5 颗）")
+        if self.plane_mix:
+            extra.insert(0, PLANE_MIX_DETAIL[self.plane_mix])
         return f"{data} · {config_text(self.config, self.gs3)} · " + "，".join(extra)
 
     def resources(self):
         """Files a run creates on first use and others then read: the trace, the task's prepared data, the
         partition of its split and seed. The launcher lets one run create each of them before others start."""
         trace = "trace" if self.hours <= 24 else f"trace:{self.hours:g}h"   # a run longer than a day has a trace of its own
+        mix = f":{self.plane_mix}" if self.plane_mix else ""   # another mix of the planes' data is a partition of its own
         if self.scenario is not None:   # so does another constellation, and its partitions are its own
             return (f"{trace}:{self.scenario}", f"task:{self.task}",
-                    f"partition:{self.task}:{'zonly' if self.zonly else 'base'}:{self.seed}:{self.scenario}")
-        return (trace, f"task:{self.task}", f"partition:{self.task}:{'zonly' if self.zonly else 'base'}:{self.seed}")
+                    f"partition:{self.task}:{'zonly' if self.zonly else 'base'}:{self.seed}:{self.scenario}{mix}")
+        return (trace, f"task:{self.task}", f"partition:{self.task}:{'zonly' if self.zonly else 'base'}:{self.seed}{mix}")
 
     def expected_minutes(self):
         slower = SLOWER.get(self.config, 1.0) if self.task in ("t1", "t4") else 1.0
@@ -272,7 +282,8 @@ class Run:
                   + (f"+chip{self.chip_speed:g}" if self.chip_speed is not None else "")
                   + (f"+rf{self.rf_gain:g}" if self.rf_gain is not None else "")
                   + (f"+solar{self.solar:g}" if self.solar is not None else "")
-                  + (f"+gpu{self.gpus}" if self.gpus is not None else ""))
+                  + (f"+gpu{self.gpus}" if self.gpus is not None else "")
+                  + (f"+{self.plane_mix}" if self.plane_mix else ""))
         return (self.task, config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
@@ -327,7 +338,7 @@ def tag(task, zonly=False):
 
 
 def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, seed=None, pi_b=None, prefix="", gs3=False, q=None, size=None,
-              local_steps=None, warmup_h=None, chip=None, rf=None, solar=None, gpus=None):
+              local_steps=None, warmup_h=None, chip=None, rf=None, solar=None, gpus=None, mix=None):
     parts = [prefix + tag(task, zonly), config + ("-3gs" if gs3 else "")]
     if head_rows:
         parts.append("hr")
@@ -347,6 +358,8 @@ def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, see
         parts.append(f"solar{solar:g}")
     if gpus is not None:   # GPU satellites per plane besides the root
         parts.append(f"gpu{gpus}")
+    if mix:   # how alike the planes' data are
+        parts.append(mix)
     if pi_b is not None:
         parts.append(f"pib{pi_b:g}")
     if server_lr is not None:
@@ -3002,6 +3015,47 @@ def hpc77(steps):
     return Session("hpc77", "三个较弱的假设同时成立", tuple(runs), (), (), notes)
 
 
+# --- hpc78: how alike the planes' data are (2026-12-05, evening, exploratory) -------------------------------------------
+PLANE_MIXES = ("alike", "apart")   # SatConfig.plane_mix; the main comparison's partition lies between the two
+# Every configuration whose result depends on the partition, the ideal included (its satellites hold the data); the
+# static version is left out (it differs from our method in the cut, not in whose data enter).
+MIX_CONFIGS = (("revised_all", "all_avg"), ("per_node_all", "per_node_all_avg"), ("backbone", "backbone_avg"), ("ideal", "ideal_avg"),
+               ("ground_line", "ground_line_avg"))
+
+
+def hpc78(steps):
+    """How alike the planes' data are (exploratory): level one of the partition changed, level two kept. "alike":
+    every plane holds the overall mix (HumAID: no main events; images: the class mix of all the data);
+    "apart": the planes differ much more than in the main comparison (HumAID: a plane's examples all from its main
+    events as far as they go; images: Dirichlet(0.1)). In a Walker constellation every plane passes over the whole
+    Earth within a day, so "alike" is the case a reviewer will ask about; "apart" is the case of data tied to regions
+    or times of day. A ground server receives only the planes in view of a station in a round, so the mix should
+    matter most to it. Our method, hybrid by node, the strong satellites alone, the ideal, HO-FL on a ground server
+    with our search (one station) and the closest competitor (three stations at our compute, hpc63), served average,
+    at the steps of the main comparison (``steps``: ``{(task, key): step}`` with the keys of hpc72 and hpc63; no
+    re-selection); RESISC45 with the head rule, EuroSAT, HumAID; test, a day, seeds 42 to 46."""
+    keys = ([(task, model_key(tuned, task == "t3")) for task in CHIP_TASKS for tuned, _ in MIX_CONFIGS]
+            + [(task, ground_matched_key(task == "t3")) for task in CHIP_TASKS])
+    missing = sorted(key for key in keys if key not in steps)
+    if missing:
+        raise KeyError(f"no server step for {missing}: give the main comparison's steps")
+    runs = [Run(run_label(task, config, head_rows=task == "t3", seed=seed, mix=mix), task, config, seed=seed, eval_split="test",
+                head_rows=task == "t3", server_lr=steps[task, model_key(tuned, task == "t3")], plane_mix=mix)
+            for task in CHIP_TASKS for tuned, config in MIX_CONFIGS for mix in PLANE_MIXES for seed in SEEDS]
+    runs += [Run(run_label(task, "ground_line_avg", head_rows=task == "t3", seed=seed, gs3=True, local_steps=GROUND_MATCHED_STEPS, mix=mix), task,
+                 "ground_line_avg", seed=seed, eval_split="test", head_rows=task == "t3", gs3=True, local_steps=GROUND_MATCHED_STEPS,
+                 server_lr=steps[task, ground_matched_key(task == "t3")], plane_mix=mix)
+             for task in CHIP_TASKS for mix in PLANE_MIXES for seed in SEEDS]
+    notes = ("探索：各轨道面之间的数据有多不同（数据划分的第一层），面内的第二层不变。主实验里 HumAID 每面 70% 取自本面的事件、图像任务每面的类别先验取 Dirichlet(0.5)。"
+             "这里换成两头：几乎一样（HumAID 不按事件分面，图像任务每面的类别比例和全部数据一样）和差异很大（HumAID 每面尽量全取自本面的事件，图像任务 Dirichlet(0.1)）。"
+             "Walker 星座里每个轨道面一天内都会扫过整个地球，所以“几乎一样”是审稿人会问的情况；“差异很大”对应数据和地区或时段绑定的情况。"
+             "地面服务器每轮只收得到看得见地面站的轨道面，所以这个旋钮应该对它影响最大。",
+             "我们的方法、按节点混合、只让强星训练、理想中心化、地面服务器版 HO-FL 加我们的步长搜索（1 个地面站），以及离我们最近的对照"
+             "（3 个地面站、每次 10 个本地步，计算和我们的方法一样多，hpc63），都评估平均模型；用主实验选出的步长（不重选）；"
+             "RESISC45（分类头平均）、EuroSAT、HumAID；测试集，24 个仿真小时，种子 42 到 46。")
+    return Session("hpc78", "各轨道面之间的数据有多不同", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
@@ -3009,4 +3063,5 @@ SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
             "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58,
             "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63, "hpc64": hpc64, "hpc65": hpc65, "hpc66": hpc66, "hpc67": hpc67,
-            "hpc68": hpc68, "hpc69": hpc69, "hpc70": hpc70, "hpc71": hpc71, "hpc72": hpc72, "hpc73": hpc73, "hpc74": hpc74, "hpc75": hpc75, "hpc76": hpc76, "hpc77": hpc77}
+            "hpc68": hpc68, "hpc69": hpc69, "hpc70": hpc70, "hpc71": hpc71, "hpc72": hpc72, "hpc73": hpc73, "hpc74": hpc74, "hpc75": hpc75, "hpc76": hpc76, "hpc77": hpc77,
+            "hpc78": hpc78}

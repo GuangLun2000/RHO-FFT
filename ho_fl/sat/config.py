@@ -116,6 +116,9 @@ CLASS_SPECS = {
 
 METHODS = ("m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7")   # every method of the brief
 DATA_VARIANTS = ("zonly",)           # another partition of the data (section 7.3)
+# How alike the planes' data are (SatConfig.plane_mix, added on 2026-12-05, evening): "alike" gives every plane
+# the overall mix, "apart" makes the planes very different (datasets.PLANE_MIX); level two stays as it is.
+PLANE_MIXES = ("alike", "apart")
 METHOD_VARIANTS = ("fo_mean", "zo_zeroed", "line", "line_b", "mom50", "mom90", "head_rows", "fo_only", "no_z", "ztop", "fill",
                    "hmore", "hless", "hless2", "restart", "trend", "back", "fo_shrink", "orbit_avg", "probe1")   # ho_fl.sat.methods.VARIANTS
 VARIANTS = DATA_VARIANTS + METHOD_VARIANTS            # the remaining variants of section 6.7 follow with E2
@@ -173,6 +176,7 @@ class SatConfig:
     laser_gbps: float = 10.0
     gs_sites: list = field(default_factory=lambda: ["cambridge"])
     satellite_alpha: float = 0.0      # within-plane Dirichlet concentration of the partition; 0 keeps the default 5
+    plane_mix: str = ""               # how alike the planes' data are (PLANE_MIXES); empty keeps the default skew
     pi_ramp: float = 0.0              # invitations go linearly over the run from (1 - pi_ramp) to (1 + pi_ramp) times pi
                                       # (negative: more early, fewer late); 0 keeps them
     served_periods: float = 1.0       # time constant of the served average (variant orbit_avg), in orbital periods
@@ -256,8 +260,9 @@ class SatConfig:
             return Path(self.manifest)
         tag = "-tiny" if self.tiny else ""
         alpha = f"-sa{self.satellite_alpha:g}" if self.satellite_alpha else ""
+        mix = f"-{self.plane_mix}" if self.plane_mix else ""
         scenario = "" if self.scenario == "s1" else f"-{self.scenario}"   # another constellation partitions the data anew
-        return Path(self.cache_dir) / "sat" / "manifests" / f"{self.task}{tag}-{self.data_variant}{alpha}{scenario}-s{self.seed}.json"
+        return Path(self.cache_dir) / "sat" / "manifests" / f"{self.task}{tag}-{self.data_variant}{alpha}{mix}{scenario}-s{self.seed}.json"
 
     def resolve(self):
         if self.task not in TASKS or self.scenario not in SCENARIOS:
@@ -276,6 +281,8 @@ class SatConfig:
             raise ValueError(f"Training is defined on scenarios {', '.join(TRAINED_SCENARIOS)}; s2 is used for the topology computation")
         if self.satellite_alpha < 0:
             raise ValueError("satellite_alpha is a positive concentration (0 keeps the default)")
+        if self.plane_mix not in ("",) + PLANE_MIXES:
+            raise ValueError(f"plane_mix is one of {PLANE_MIXES} (empty keeps the default skew between planes)")
         if not -1 < self.pi_ramp < 1:
             raise ValueError("pi_ramp is a fraction in (-1, 1): the invitations go from (1 - pi_ramp) to (1 + pi_ramp) times pi")
         if not self.served_periods > 0:

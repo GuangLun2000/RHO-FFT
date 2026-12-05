@@ -371,6 +371,8 @@ def rule_words(rule):
              "rf": "星间无线电天线增益每端 {} dBi", "solar": "太阳能输入 ×{}", "gpu": "每个轨道面除强星外 {} 颗 GPU 卫星"}
     if rule == "warm":
         return "提供的平均模型从头几轮的简单平均开始"
+    if rule in S.PLANE_MIX_WORDS:
+        return S.PLANE_MIX_WORDS[rule]
     return words[prefix].format(number) if prefix in words and number else rule
 
 

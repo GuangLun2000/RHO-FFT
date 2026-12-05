@@ -83,6 +83,12 @@ def fake_chip_steps():
     return {(task, S.model_key(tuned, task == "t3")): 30.0 for task in S.CHIP_TASKS for tuned, _ in S.CHIP_CONFIGS + S.RADIO_CONFIGS}
 
 
+def fake_mix_steps():
+    """hpc78's input: the main comparison's steps of its configurations and of the closest competitor (hpc63's key)."""
+    return {**{(task, S.model_key(tuned, task == "t3")): 30.0 for task in S.CHIP_TASKS for tuned, _ in S.MIX_CONFIGS},
+            **{(task, S.ground_matched_key(task == "t3")): 30.0 for task in S.CHIP_TASKS}}
+
+
 def fake_steps63():
     """hpc63's inputs: hpc62's selections, RESISC45 at the top of its grid."""
     built = S.hpc62()
@@ -157,12 +163,12 @@ def fake_steps55():
                                      S.hpc56(fake_steps51()[0]), S.hpc57(), S.hpc58(*fake_steps58()),
                                      S.SESSIONS["hpc59"](*fake_steps53()), S.SESSIONS["hpc60"](*fake_steps55()), S.hpc61(), S.hpc62(), S.hpc63(*fake_steps63()), S.hpc64(), S.hpc65(*fake_steps65()), S.hpc66(), S.hpc67({("t4", "all_avg"): 55.0, ("t4", "all_nosearch_avg"): 100.0}),
                                      S.hpc68(), S.hpc69(*fake_steps_from(S.hpc68(), ("t6", "ideal+hr"))), S.hpc70(),
-                                     S.hpc71(*fake_steps_from(S.hpc70(), ("t2", S.small_key("ground", False)))), S.hpc72(fake_chip_steps()), S.hpc73(fake_chip_steps()), S.hpc74(fake_chip_steps()), S.hpc75(fake_chip_steps()), S.hpc76(fake_chip_steps()), S.hpc77(fake_chip_steps())],
+                                     S.hpc71(*fake_steps_from(S.hpc70(), ("t2", S.small_key("ground", False)))), S.hpc72(fake_chip_steps()), S.hpc73(fake_chip_steps()), S.hpc74(fake_chip_steps()), S.hpc75(fake_chip_steps()), S.hpc76(fake_chip_steps()), S.hpc77(fake_chip_steps()), S.hpc78(fake_mix_steps())],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
                               "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48", "hpc49", "hpc50", "hpc51",
                               "hpc52", "hpc53", "hpc54", "hpc55", "hpc56", "hpc57", "hpc58", "hpc59", "hpc60", "hpc61", "hpc62", "hpc63", "hpc64", "hpc65", "hpc66", "hpc67",
-                              "hpc68", "hpc69", "hpc70", "hpc71", "hpc72", "hpc73", "hpc74", "hpc75", "hpc76", "hpc77"])
+                              "hpc68", "hpc69", "hpc70", "hpc71", "hpc72", "hpc73", "hpc74", "hpc75", "hpc76", "hpc77", "hpc78"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -176,6 +182,7 @@ def test_sessions_are_well_formed(session):
         assert cfg.scenario == (run.scenario or "s1") and cfg.E == (run.local_steps or 5)
         assert cfg.slowdown == {kind: slow / (run.chip_speed if run.chip_speed and kind != "B" else 1.0) for kind, slow in S.DEFAULT_SLOWDOWN.items()}
         assert cfg.rf_gain_dbi == (run.rf_gain or 20.0) and cfg.solar_scale == (run.solar or 1.0)
+        assert cfg.plane_mix == run.plane_mix
     for tuning in session.tunings:
         steps = [step for step, _ in tuning.labels]   # a whole grid, or its continuation above the largest step (hpc47)
         assert (steps in (list(S.STEPS), list(S.STEPS_WIDE), list(S.STEPS_LONG), list(S.STEPS_ZO_LONG))
@@ -685,3 +692,21 @@ def test_the_mix_of_hardware_is_a_switch_of_its_own():
     assert len(harsh.runs) == 3 * len(S.RADIO_CONFIGS) * 5 and "t2-ground_line_avg-chip0.5-rf12-solar0.5-s45" in {run.label for run in harsh.runs}
     fields = SatConfig(**harsh.runs[0].fields()).resolve()
     assert (fields.rf_gain_dbi, fields.solar_scale, fields.slowdown["H"]) == (12.0, 0.5, 60.0)
+
+
+def test_the_mix_of_the_planes_data_is_a_switch_of_its_own():
+    """Without it a run keeps the main comparison's partition (file, resource, label); with it the partition is a
+    file and a resource of its own, and the report names it."""
+    base, alike = S.Run("x", "t2", "all_avg"), S.Run("x", "t2", "all_avg", plane_mix="alike")
+    assert "plane_mix" not in base.fields() and SatConfig().resolve().plane_mix == ""
+    assert SatConfig(**base.fields()).resolve().manifest_path.name == "t2-base-s42.json"
+    assert SatConfig(**alike.fields()).resolve().manifest_path.name == "t2-base-alike-s42.json"
+    assert base.resources()[2] == "partition:t2:base:42" and alike.resources()[2] == "partition:t2:base:42:alike"
+    assert alike.group()[1] == "all_avg+alike" and R.config_name("all_avg+apart").endswith("各轨道面的数据差异很大")
+    with pytest.raises(ValueError):
+        SatConfig(plane_mix="mixed").resolve()
+    mixes = S.hpc78(fake_mix_steps())
+    assert len(mixes.runs) == 3 * (len(S.MIX_CONFIGS) + 1) * len(S.PLANE_MIXES) * 5
+    assert {"t3-all_avg-hr-alike-s42", "t1-ground_line_avg-3gs-e10-apart-s46", "t3-ground_line_avg-3gs-hr-e10-alike-s44"} <= {run.label for run in mixes.runs}
+    with pytest.raises(KeyError):
+        S.hpc78({})

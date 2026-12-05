@@ -11,7 +11,8 @@ a plane come from its "main" events (event ``e`` in name order belongs to plane 
 plane draws a class prior from Dirichlet(0.5). Level two splits a plane among its satellites: each satellite draws
 a class distribution from Dirichlet(5 x the plane's class distribution) and takes an equal share. In the "zonly"
 variant two events (HumAID) or one class (EuroSAT) are held out and their training examples go to the forward-only
-satellites alone.
+satellites alone. ``plane_mix`` changes level one only (``PLANE_MIX``): "alike" gives every plane the overall mix,
+"apart" makes the planes very different.
 
 All random draws come from generators seeded with ``stable_seed``; nothing uses a global generator.
 """
@@ -42,6 +43,11 @@ SPLITS = ("train", "validation", "test")
 MAIN_SHARE = (7, 10)          # share of a plane's examples that come from its main events (HumAID)
 PLANE_ALPHA = 0.5             # Dirichlet concentration of a plane's class prior (EuroSAT)
 SATELLITE_ALPHA = 5.0         # Dirichlet concentration of a satellite's class distribution around its plane's
+# Level one by SatConfig.plane_mix (added on 2026-12-05, evening): (share of a plane from its main events (HumAID),
+# concentration of a plane's class prior (images; None: the prior is the class mix of all the data)). "alike": no
+# main events, and every plane the overall class mix; "apart": a plane's examples all from its main events as far as
+# they go, and a prior on a few classes.
+PLANE_MIX = {"": (MAIN_SHARE, PLANE_ALPHA), "alike": ((0, 10), None), "apart": ((10, 10), 0.1)}
 ZONLY_EVENTS = 2              # HumAID: the last events in name order are held out
 ZONLY_CLASS = 8               # EuroSAT: the class with this number in the dataset's label order is held out
 # RESISC45 (added on 2026-12-05, brief v2 gate G3: EuroSAT is close to its ceiling once the server step is tuned).
@@ -365,11 +371,11 @@ def split_among_satellites(indices, labels, classes, sizes, seed_parts, alpha=SA
     return parts, drawn
 
 
-def humaid_planes(labels, events, usable, planes, per_plane_count, seed):
-    """Level one for HumAID. Every plane first takes up to 70% of its examples from its main events (all of them
-    if there are fewer), then the planes fill up, in order, from one random order of everything that is left."""
+def humaid_planes(labels, events, usable, planes, per_plane_count, seed, main_share=MAIN_SHARE):
+    """Level one for HumAID. Every plane first takes up to 70% (``main_share``) of its examples from its main events
+    (all of them if there are fewer), then the planes fill up, in order, from one random order of everything left."""
     names = sorted(set(events[usable].tolist()))
-    main_quota = MAIN_SHARE[0] * per_plane_count // MAIN_SHARE[1]
+    main_quota = main_share[0] * per_plane_count // main_share[1]
     chosen, summary, used = [], [], np.zeros(len(labels), dtype=bool)
     for plane in range(planes):
         mine = [event for position, event in enumerate(names) if position % planes == plane]
@@ -388,14 +394,18 @@ def humaid_planes(labels, events, usable, planes, per_plane_count, seed):
     return chosen, summary, rest[cursor:].tolist()
 
 
-def eurosat_planes(labels, usable, classes, planes, per_plane_count, seed, dataset="eurosat"):
+def eurosat_planes(labels, usable, classes, planes, per_plane_count, seed, dataset="eurosat", plane_alpha=PLANE_ALPHA):
     """Level one for an image dataset (EuroSAT, RESISC45). Planes take their examples in order, each by a class prior
-    from Dirichlet(0.5) over the classes present; a class that runs out is made up from the others."""
+    from Dirichlet(0.5) (``plane_alpha``; None: the class mix of all the data) over the classes present; a class that
+    runs out is made up from the others."""
     pools = _class_pools(usable, labels, classes, (seed, "sat-partition", dataset, "pool"))
     stock = np.array([len(pool) for pool in pools])
     cursor, chosen, summary = np.zeros(classes, dtype=np.int64), [], []
     for plane in range(planes):
-        prior = dirichlet(_rng(seed, "sat-partition", dataset, "prior", plane), PLANE_ALPHA * (stock > 0))
+        if plane_alpha is None:
+            prior = stock / stock.sum()
+        else:
+            prior = dirichlet(_rng(seed, "sat-partition", dataset, "prior", plane), plane_alpha * (stock > 0))
         counts = allocate_counts(prior, per_plane_count, stock - cursor)
         chosen.append(_take(pools, cursor, counts))
         summary.append({"plane": plane, "class_prior": prior.tolist()})
@@ -403,10 +413,13 @@ def eurosat_planes(labels, usable, classes, planes, per_plane_count, seed, datas
     return chosen, summary, left
 
 
-def build_manifest(task, data, seed, variant="base", planes=12, per_plane=10, satellite_alpha=SATELLITE_ALPHA):
+def build_manifest(task, data, seed, variant="base", planes=12, per_plane=10, satellite_alpha=SATELLITE_ALPHA, plane_mix=""):
     """The partition of ``data`` (the output of a loader) for ``task`` (a ``config.Task``): one record per satellite."""
     if variant not in ("base", "zonly"):
         raise ValueError(f"Unknown data variant {variant}")
+    if plane_mix not in PLANE_MIX:
+        raise ValueError(f"Unknown mix of the planes' data {plane_mix}")
+    main_share, plane_alpha = PLANE_MIX[plane_mix]
     roles = Roles(planes, per_plane)
     labels = np.asarray(data["train"]["labels"], dtype=np.int64)
     classes, total = len(data["classes"]), len(labels)
@@ -434,11 +447,12 @@ def build_manifest(task, data, seed, variant="base", planes=12, per_plane=10, sa
     per_satellite = (len(usable) + per_forward * len(forward) * planes) // roles.count
     sizes = [per_satellite - (per_forward if roles.kind(slot) == "Z" else 0) for slot in range(per_plane)]
     if task.dataset == "humaid":
-        chosen, summary, unused = humaid_planes(labels, np.asarray(data["train"]["events"], dtype=np.int64), usable, planes, sum(sizes), seed)
+        chosen, summary, unused = humaid_planes(labels, np.asarray(data["train"]["events"], dtype=np.int64), usable, planes, sum(sizes), seed,
+                                                main_share=main_share)
     elif task.dataset == "eurosat":
-        chosen, summary, unused = eurosat_planes(labels, usable, classes, planes, sum(sizes), seed)
+        chosen, summary, unused = eurosat_planes(labels, usable, classes, planes, sum(sizes), seed, plane_alpha=plane_alpha)
     else:
-        chosen, summary, unused = eurosat_planes(labels, usable, classes, planes, sum(sizes), seed, dataset=task.dataset)
+        chosen, summary, unused = eurosat_planes(labels, usable, classes, planes, sum(sizes), seed, dataset=task.dataset, plane_alpha=plane_alpha)
     held_order = np.flatnonzero(held)
     held_order = held_order[_rng(seed, "sat-partition", task.dataset, "held-out").permutation(len(held_order))]
     satellites, dealt = [], 0
@@ -467,10 +481,12 @@ def build_manifest(task, data, seed, variant="base", planes=12, per_plane=10, sa
     manifest = {"schema": MANIFEST_SCHEMA, "task": task.key, "dataset": task.dataset, "variant": variant, "seed": seed, "planes": planes,
             "per_plane": per_plane, "examples_per_satellite": per_satellite, "train_examples": total,
             "classes": list(data["classes"]), "data_sha256": data["meta"]["sha256"], "labels_sha256": labels_hash(data),
-            "parameters": {"main_share": MAIN_SHARE[0] / MAIN_SHARE[1], "plane_alpha": PLANE_ALPHA, "satellite_alpha": satellite_alpha,
+            "parameters": {"main_share": main_share[0] / main_share[1], "plane_alpha": plane_alpha, "satellite_alpha": satellite_alpha,
                            "seed_scheme": "numpy default_rng(stable_seed(seed, 'sat-partition', dataset, ...)); streams stable_seed(seed, 'sat-data', sid)"},
             "software": {"numpy": np.__version__}, "plane_summary": summary, "held_out": held_out,
             "unused_indices": unused, "satellites": satellites}
+    if plane_mix:   # recorded only when set: the default manifest stays byte for byte as it was
+        manifest["parameters"]["plane_mix"] = plane_mix
     manifest["partition_sha256"] = partition_hash(manifest)
     return manifest
 
@@ -481,7 +497,7 @@ def load_manifest(cfg, data):
     alpha = cfg.satellite_alpha or SATELLITE_ALPHA
     if not path.exists():
         write_json(path, build_manifest(cfg.spec, data, cfg.seed, cfg.data_variant, cfg.constellation["planes"], cfg.constellation["per_plane"],
-                                        satellite_alpha=alpha))
+                                        satellite_alpha=alpha, plane_mix=cfg.plane_mix))
     raw = path.read_bytes()
     manifest = json.loads(raw)
     count = cfg.satellites
@@ -495,6 +511,8 @@ def load_manifest(cfg, data):
         raise ValueError(f"{path} belongs to another task, variant or seed")
     if manifest["parameters"].get("satellite_alpha", SATELLITE_ALPHA) != alpha:
         raise ValueError(f"{path} was built with another within-plane concentration")
+    if manifest["parameters"].get("plane_mix", "") != cfg.plane_mix:
+        raise ValueError(f"{path} was built with another mix of the planes' data")
     assert [record["sid"] for record in manifest["satellites"]] == list(range(count))
     assert all(len(record["indices"]) >= cfg.batch_size for record in manifest["satellites"])
     return manifest, hashlib.sha256(raw).hexdigest(), raw
