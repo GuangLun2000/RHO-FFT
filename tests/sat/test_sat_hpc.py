@@ -154,6 +154,11 @@ def test_resources_let_one_run_create_a_shared_file_first():
     assert not resources.free(S.Run("w", "t2", "ideal", zonly=True)) and resources.free(S.Run("v", "t2", "ideal"))
     resources.release("z")
     assert resources.free(S.Run("w", "t2", "ideal", zonly=True))
+    # A run longer than a simulated day builds a longer trace of its own: the day's trace being ready does not free it.
+    long, longer = S.Run("l", "t2", "revised", hours=48.0), S.Run("m", "t2", "ideal", hours=48.0)
+    assert resources.free(long) and long.resources()[0] == "trace:48h"
+    resources.take(long)
+    assert not resources.free(longer) and resources.free(S.Run("d", "t2", "ideal"))
 
 
 def test_the_launcher_plans_without_importing_torch():

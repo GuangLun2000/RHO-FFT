@@ -199,7 +199,16 @@ class SatConfig:
 
     @property
     def trace_dir(self):
-        return Path(self.trace) if self.trace else Path(self.cache_dir) / "sat" / "traces" / self.scenario
+        """The trace of one simulated day; a run longer than a day gets a longer trace of its own (the trace is
+        deterministic, so its first day is the day of the others)."""
+        if self.trace:
+            return Path(self.trace)
+        return Path(self.cache_dir) / "sat" / "traces" / (self.scenario if self.hours <= 24 else f"{self.scenario}-{self.hours:g}h")
+
+    @property
+    def trace_hours(self):
+        """Simulated hours of the trace at ``trace_dir``: one day, or the run's length when that is longer."""
+        return max(24.0, float(self.hours))
 
     @property
     def manifest_path(self):

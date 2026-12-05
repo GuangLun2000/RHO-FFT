@@ -125,7 +125,8 @@ class Run:
     def resources(self):
         """Files a run creates on first use and others then read: the trace, the task's prepared data, the
         partition of its split and seed. The launcher lets one run create each of them before others start."""
-        return ("trace", f"task:{self.task}", f"partition:{self.task}:{'zonly' if self.zonly else 'base'}:{self.seed}")
+        trace = "trace" if self.hours <= 24 else f"trace:{self.hours:g}h"   # a run longer than a day has a trace of its own
+        return (trace, f"task:{self.task}", f"partition:{self.task}:{'zonly' if self.zonly else 'base'}:{self.seed}")
 
     def expected_minutes(self):
         slower = SLOWER.get(self.config, 1.0) if self.task == "t1" else 1.0

@@ -66,6 +66,9 @@ def test_paths_follow_the_cache_directory():
     zonly = SatConfig(variant="zonly", cache_dir="/c", tiny=True).resolve()
     assert zonly.data_variant == "zonly" and str(zonly.manifest_path) == "/c/sat/manifests/t2-tiny-zonly-s42.json"
     assert str(SatConfig(trace="/t", manifest="/m.json").resolve().trace_dir) == "/t"
+    # A run of up to one simulated day reads the day's trace; a longer run gets a longer trace of its own.
+    assert [(str(SatConfig(hours=h, cache_dir="/c").resolve().trace_dir), SatConfig(hours=h).resolve().trace_hours)
+            for h in (2, 24, 48)] == [("/c/sat/traces/s1", 24.0), ("/c/sat/traces/s1", 24.0), ("/c/sat/traces/s1-48h", 48.0)]
 
 
 @pytest.mark.parametrize("fields", [

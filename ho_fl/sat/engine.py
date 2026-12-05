@@ -126,7 +126,7 @@ def run(cfg):
         method = resolve(cfg.method, cfg.variants)
         print(f"START: {cfg.task} {cfg.method} seed {cfg.seed} | {cfg.rounds} rounds ({cfg.hours:g} simulated hours), an evaluation every "
               f"{cfg.eval_every} rounds | loading the trace, the model and the data", flush=True)
-        trace = ensure_trace(cfg.trace_dir, cfg.scenario, slot_s=cfg.slot_s)
+        trace = ensure_trace(cfg.trace_dir, cfg.scenario, hours=cfg.trace_hours, slot_s=cfg.slot_s)
         if trace.meta["scenario"] != cfg.scenario or trace.slot_s != cfg.slot_s or trace.slots < cfg.rounds * cfg.slots_per_round:
             raise ValueError(f"The trace at {cfg.trace_dir} does not fit this run (scenario, slot length or duration)")
         roles = trace.roles
