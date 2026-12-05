@@ -19,9 +19,9 @@ replayed tensors agree with what the participant computed locally within the tol
 
 That is the rule of every method as the brief defines it, and its code path (``round_updates``, ``Groups.apply``)
 is untouched by what follows. The variants of ``ho_fl.sat.methods`` change the rule (``weigh_terms``,
-``advance``): the first-order sum of a tensor can be divided by the participants that sent one, the zeroth-order
-part can be weighted or left out, and with the step-length search the update of a round is extended along the
-previous one,
+``advance``): the first-order sum of a tensor can be divided by the participants that sent one (or by them plus
+the measured noise scale of the round, ``noise_scale``), the zeroth-order part can be weighted or left out, and
+with the step-length search the update of a round is extended along the previous one,
 
     step <- first-order part + beta * previous step,      state <- state + step,
 
@@ -190,7 +190,33 @@ def _rows_seen(tensor, classes):
 
 
 @torch.no_grad()
-def weigh_terms(state, terms, method, seen=None):
+def noise_scale(first, squares, senders):
+    """How many first-order updates it takes before their mean holds as much signal as noise: the simple gradient
+    noise scale ``B = tr(Sigma) / |G|^2`` of McCandlish et al. (2018), with the participants' updates as the samples
+    (``tr(Sigma)`` their variance, ``G`` their expectation), pooled over the tensors below the head that at least two
+    participants sent this round. ``first``: tensor name -> the sum ``F`` of the first-order updates; ``squares``:
+    name -> the sum ``Q`` of their squared norms; ``senders``: name -> their number ``n``. Per tensor,
+
+        |G|^2      ~  (|F|^2 - Q) / (n (n - 1))        tr(Sigma)  ~  (Q - |F|^2 / n) / (n - 1)
+
+    are unbiased, and so are their sums over the tensors. Returns ``math.inf`` when no tensor has two senders or
+    the estimate of ``|G|^2`` is not positive (the updates agree no more than noise does)."""
+    names = [name for name in squares if senders[name] >= 2 and name not in HEAD_BLOCK]
+    if not names:
+        return math.inf
+    table = torch.stack([torch.stack([first[name].square().sum(dtype=torch.float64), squares[name]]) for name in names]).cpu().tolist()
+    spread = signal = 0.0
+    for name, (total, square) in zip(names, table):
+        n = senders[name]
+        spread += max(square - total / n, 0.0) / (n - 1)
+        signal += (total - square) / (n * (n - 1))
+    if not (math.isfinite(spread) and math.isfinite(signal)) or signal <= 0:
+        return math.inf
+    return spread / signal
+
+
+@torch.no_grad()
+def weigh_terms(state, terms, method, seen=None, stats=None):
     """The ``Update`` of a group under the switches of ``method`` (``None`` when nobody is counted).
 
     Per tensor, with ``F`` the sum of the first-order updates, ``n`` the number of participants that sent one,
@@ -200,6 +226,14 @@ def weigh_terms(state, terms, method, seen=None):
         fo_average "all"                       (F + w Z) / N              the rule of HO-FL when w = 1
         fo_average "senders", n > 0            F / n + w Z / N            written as (F + (w n / N) Z) / n
         fo_average "senders", n = 0            w Z / N
+        fo_average "shrunk", n > 0             F / (n + c) + w Z / N      c = min(B, N - n)
+        fo_average "shrunk", n = 0             w Z / N
+
+    ``B`` is the noise scale of the round's first-order updates (``noise_scale``): the mean of ``n`` updates is
+    shrunk by ``n / (n + B)``, the factor by which the best step of a mean of ``n`` noisy samples falls short of the
+    best step of the exact gradient (McCandlish et al. 2018), and never below the share ``n / N`` HO-FL gives it.
+    A tensor that many participants sent keeps nearly its mean, one that one or two sent in a noisy round moves
+    towards the rule of HO-FL. ``stats``, a dict, receives ``noise_scale``.
 
     With ``head_rows`` (``seen``: participant -> the classes in the batches of its participation) every row ``c``
     of a head tensor is the sum of the rows ``c`` of the participants that saw class ``c``, divided by their
@@ -212,7 +246,8 @@ def weigh_terms(state, terms, method, seen=None):
     if not terms:
         return None
     rows = method.head_rows and seen is not None
-    count, first, zeroth, senders, holders = len(terms), {}, {}, Counter(), {}
+    shrunk = method.fo_average == "shrunk"
+    count, first, zeroth, senders, holders, squares = len(terms), {}, {}, Counter(), {}, {}
     for term in terms:
         for name, tensor in term.first_order.items():
             if name not in first:
@@ -223,19 +258,27 @@ def weigh_terms(state, terms, method, seen=None):
                 holders[name] = holders[name] + mask if name in holders else mask
             else:
                 first[name].add_(tensor)
+                if shrunk:
+                    square = tensor.square().sum(dtype=torch.float64)
+                    squares[name] = squares[name] + square if name in squares else square
             senders[name] += 1
         if method.zo_weight:
             for name, tensor in term.zeroth_order.items():
                 if name not in zeroth:
                     zeroth[name] = torch.zeros_like(state[name])
                 zeroth[name].add_(tensor)
+    scale = noise_scale(first, squares, senders) if shrunk else None
+    if stats is not None and shrunk:
+        stats["noise_scale"] = scale if math.isfinite(scale) else None   # None: no estimate, the rule of HO-FL
     tensors, divisor = {}, {}
     for name in state:
         if name in holders:   # a head tensor under head_rows: no zeroth-order part (the head is always first-order)
             tensors[name], divisor[name] = first[name].div_(holders[name].clamp_min(1)), 1
             continue
-        own = method.fo_average == "senders" and senders[name] > 0
+        own = method.fo_average != "all" and senders[name] > 0
         number = senders[name] if own else count
+        if own and shrunk:
+            number = senders[name] + min(scale, count - senders[name])
         total = first.get(name)
         if name in zeroth:
             weight = method.zo_weight * (number / count if own else 1.0)
@@ -323,7 +366,8 @@ def extension(fresh, previous, alpha, back=False):
 @torch.no_grad()
 def advance(groups, reports, delivery, cfg, method, server_lr, probes=None, seen=None):
     """A round under the switches of a variant: every replica group gets its new state. Returns the terms per group
-    (for the diagnostics) and, with the step-length search, what the search of the first group found.
+    (for the diagnostics) and, with the step-length search, what the search of the first group found; with the
+    shrunk mean (``fo_shrink``) that record also holds the round's ``noise_scale`` (alone when there is no search).
 
     The first-order part is applied the way the default rule applies its update (a copy of the state, then
     ``ho_fl.aggregation.apply``), so a variant that changes nothing for a method ends in bitwise the same state.
@@ -345,7 +389,8 @@ def advance(groups, reports, delivery, cfg, method, server_lr, probes=None, seen
             continue
         state = groups.state(group)
         terms[group] = round_terms(state, reports, delivery, cfg, replay=bool(method.zo_weight) and not method.zo_search)
-        update = weigh_terms(state, terms[group], method, seen)
+        stats = {}
+        update = weigh_terms(state, terms[group], method, seen, stats)
         if update is None:
             continue
         new = {name: tensor.clone() for name, tensor in state.items()}
@@ -358,6 +403,8 @@ def advance(groups, reports, delivery, cfg, method, server_lr, probes=None, seen
                 groups.place(group, new, {name: new[name] - state[name] for name in new})
             else:
                 groups.place(group, new)
+            if stats and group == min(groups.ids):
+                found = dict(stats)
             continue
         previous = groups.step(group)
         held = [probes[sid] for sid in sorted(probes or {}) if sid in delivery.zo_received]   # the probes every replica holds
@@ -384,6 +431,7 @@ def advance(groups, reports, delivery, cfg, method, server_lr, probes=None, seen
                      "alpha": alpha, "case": case if previous else "no previous step", "kappa": kappa, "beta": beta}
             if method.back:
                 found["points"] = list(PROBE_POINTS_BACK)
+            found.update(stats)
     return terms, found
 
 

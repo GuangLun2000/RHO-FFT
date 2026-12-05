@@ -97,6 +97,17 @@ Variant added on 2026-12-05, from the step grids of hpc2 and hpc4 (colab_results
                 the search can only add nothing; a step that went too far stays. Forward passes at the previous model
                 tell whether the last step raised the loss, and a share of it is undone in the next round. Nothing
                 more is sent and the probes cost the same three forward passes per batch.
+    fo_shrink   in place of ``fo_mean``: the mean of the n first-order updates of a tensor is shrunk by n / (n + B),
+                where B is the noise scale of the round (McCandlish et al. 2018: how many updates it takes before
+                their mean holds as much signal as noise), measured from the spread of the participants' own updates
+                (``aggregate.noise_scale``); never below the share n / N the rule of HO-FL gives it. A block that
+                many satellites sent keeps nearly its mean; one that one or two sent in a noisy round moves towards
+                the rule of HO-FL. Why (hpc20 and hpc21, colab_results_feedback/4_HPC_results/hpc20/分析.md): the mean
+                over the senders is right in orbit, where the lowest blocks have six senders a round, and wrong on
+                the ground, where they have one in 42 % of the rounds (the revised aggregation on a ground server
+                loses 3.4 points to HO-FL's rule); with scarce backbone satellites a round with a single sender for
+                the lower blocks precedes every collapse found so far. Each sender adds one squared norm per tensor
+                to its update (summed along the same path as the update; not counted in the bytes).
     no_z        the forward-only satellites do not take part at all (brief: m7_no_z).
     hmore       the memory of a hybrid satellite, one ladder step more (hmore: idle cut 0, imaging cut 3 of 12 ViT
     hless       blocks) or less (hless: 6 and 9; hless2: 9 and 12): how much the depth a hybrid satellite can
@@ -122,7 +133,8 @@ class Method:
     feasibility: bool   # energy and memory decide whether an invited satellite can take part
     c1: bool            # orbit-aware configuration: the cut moves up the ladder when the update would be late
     c3: bool            # protection measures (their checks arrive with the faults in milestone P-S4)
-    fo_average: str = "all"   # what the first-order sum of a tensor is divided by: "all" counted participants, or its "senders"
+    fo_average: str = "all"   # what the first-order sum of a tensor is divided by: "all" counted participants, its "senders",
+                              # or its senders plus the round's noise scale, at most all ("shrunk")
     zo_weight: float = 1.0    # weight of the zeroth-order part in the update; 0 leaves it out
     zo_search: bool = False   # forward-only satellites probe the step length along the previous update (variant "line")
     prober: str = "forward_only"   # who probes for the search: satellites without backpropagation, or the "backbone" (cut 0)
@@ -179,10 +191,12 @@ VARIANTS = {
     "restart": {"restart": True},
     "trend": {"trend": 0.9},
     "back": {"back": True},
+    "fo_shrink": {"fo_average": "shrunk"},
 }
 # Variants that cannot be combined: two searches, two fixed coefficients, and a fixed coefficient on a search whose
 # extension is switched off (``zo_zeroed`` with a search leaves the extension out; which of the two would hold?).
-EXCLUSIVE = (("line", "line_b"), ("mom50", "mom90"), ("hmore", "hless"), ("hmore", "hless2"), ("hless", "hless2"))
+EXCLUSIVE = (("line", "line_b"), ("mom50", "mom90"), ("hmore", "hless"), ("hmore", "hless2"), ("hless", "hless2"),
+             ("fo_mean", "fo_shrink"))
 
 
 def resolve(key, variants=()):

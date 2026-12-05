@@ -52,6 +52,8 @@ from .protect import corrupt, draw_round, envelope, parse_faults
 from .scenario import ensure_trace
 
 REPO = Path(__file__).resolve().parents[2]
+AVERAGES = {"all": "all participants", "senders": "its senders",
+            "shrunk": "its senders plus the round's noise scale of the first-order updates, at most all participants"}
 
 
 def _by_class(roles, values):
@@ -149,7 +151,7 @@ def run(cfg):
                                  "held_out_names": (b.manifest.get("held_out") or {}).get("names")},
                   "aggregation": "mean_all: sum over the participants in ascending satellite number, divided by their number"
                                  if method.upstream_rule else
-                                 f"first-order sum of a tensor divided by {'its senders' if method.fo_average == 'senders' else 'all participants'}; "
+                                 f"first-order sum of a tensor divided by {AVERAGES[method.fo_average]}; "
                                  f"zeroth-order part with weight {method.zo_weight:g}, divided by all participants"
                                  + (f"; extended along the previous update by the step-length search of the "
                                     f"{'backbone' if method.prober == 'backbone' else 'forward-only'} satellites" if method.zo_search else "")

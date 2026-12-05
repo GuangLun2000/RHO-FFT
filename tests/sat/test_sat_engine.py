@@ -645,10 +645,46 @@ def test_back_probes_behind_the_model_and_may_undo_part_of_the_last_step():
             resolve("m7", variants)
 
 
+def test_the_shrunk_mean_moves_thinly_sent_tensors_towards_the_rule_of_hofl():
+    """Three participants. ``low`` comes from one of them, ``high`` from all three with updates (1, 1), (1, -1),
+    (1, 0): F = (3, 0), |F|^2 = 9, Q = 5, so |G|^2 ~ (9 - 5) / 6 = 2/3, tr(Sigma) ~ (5 - 3) / 2 = 1 and B = 1.5."""
+    register_head(["head.w"], 2)
+    low, high, head = "m.layers.0.w", "m.layers.1.w", "head.w"
+    state = {low: torch.zeros(2), high: torch.zeros(2), head: torch.zeros(1)}
+    terms = [Term(0, {low: torch.tensor([2.0, 0.0]), high: torch.tensor([1.0, 1.0]), head: torch.tensor([50.0])}, {}),
+             Term(1, {high: torch.tensor([1.0, -1.0]), head: torch.tensor([-50.0])}, {low: torch.tensor([3.0, 3.0])}),
+             Term(2, {high: torch.tensor([1.0, 0.0]), head: torch.tensor([0.0])}, {low: torch.tensor([0.0, 3.0])})]
+    method = resolve("m7", ["fo_shrink"])
+    assert method.fo_average == "shrunk" and not method.upstream_rule
+    stats = {}
+    update = weigh_terms(state, terms, method, stats=stats)
+    assert stats["noise_scale"] == pytest.approx(1.5)   # the head, with its far larger spread, is not part of the estimate
+    # high: every participant sent it, so c = min(1.5, 3 - 3) = 0 and it keeps its mean.
+    assert update.divisor[high] == 3 and update.tensors[high].tolist() == [3.0, 0.0]
+    # low: one sender, c = min(1.5, 3 - 1) = 1.5; the zeroth-order part keeps its weight 1 / N.
+    assert update.divisor[low] == pytest.approx(2.5)
+    assert (update.tensors[low] / update.divisor[low]).tolist() == pytest.approx([2.0 / 2.5 + 3.0 / 3, 0.0 + 6.0 / 3])
+    mean = weigh_terms(state, terms, resolve("m7", ["fo_mean"]))
+    assert mean.divisor[low] == 1 and mean.divisor[high] == 3   # the mean over the senders, for comparison
+    # Updates that cancel: no signal can be told from the noise, so every tensor gets the rule of HO-FL (divide by N).
+    opposed = [Term(0, {low: torch.tensor([1.0, 0.0]), high: torch.tensor([1.0, 0.0])}, {}),
+               Term(1, {high: torch.tensor([-1.0, 0.0])}, {}), Term(2, {}, {})]
+    stats = {}
+    update = weigh_terms(state, opposed, method, stats=stats)
+    assert stats["noise_scale"] is None and update.divisor[low] == 3 and update.divisor[high] == 3
+    # No tensor with two senders: no estimate either.
+    stats = {}
+    update = weigh_terms(state, [Term(0, {low: torch.ones(2)}, {}), Term(1, {}, {})], method, stats=stats)
+    assert stats["noise_scale"] is None and update.divisor[low] == 2
+    with pytest.raises(ValueError):
+        resolve("m7", ["fo_mean", "fo_shrink", "line"])
+
+
 VARIANT_RUNS_NEW = {"m7 line_b": ("m7", "fo_mean,line_b"), "m7 line mom90": ("m7", "fo_mean,line,mom90"),
                     "m2 mom90": ("m2", "mom90"), "m7 line head_rows": ("m7", "fo_mean,line,head_rows"),
                     "m0 zonly head_rows": ("m0", "zonly,head_rows"), "m7 line mom90 restart": ("m7", "fo_mean,line,mom90,restart"),
-                    "m7 line trend": ("m7", "fo_mean,line,trend"), "m7 line back": ("m7", "fo_mean,line,back")}
+                    "m7 line trend": ("m7", "fo_mean,line,trend"), "m7 line back": ("m7", "fo_mean,line,back"),
+                    "m7 line shrink": ("m7", "fo_shrink,line")}
 
 
 @pytest.fixture(scope="module")
@@ -666,7 +702,7 @@ def test_new_variants_keep_the_runs_paired_and_do_what_they_say(runs, variant_ru
     assert all(summary["status"] == "COMPLETED" for _, summary in new_variant_runs.values())
     full = {(row["round"], row["sid"]): row for row in read_jsonl(Path(runs["m7"][0].output) / "ledger.jsonl")}
     line = {(row["round"], row["sid"]): row for row in read_jsonl(Path(variant_runs["m7 line"][0].output) / "ledger.jsonl")}
-    for name in ("m7 line_b", "m7 line mom90", "m7 line head_rows"):   # the same satellites, rounds, cuts and lottery
+    for name in ("m7 line_b", "m7 line mom90", "m7 line head_rows", "m7 line shrink"):   # the same satellites, rounds, cuts and lottery
         assert {(row["round"], row["sid"]): (row["cut"], row["lottery"], row["kind"]) for row in ledgers[name]} == \
             {key: (row["cut"], row["lottery"], row["kind"]) for key, row in full.items()}
     # The backbone satellites probe: they flood a report and spend 2 x 5 forward passes more; the forward-only ones
@@ -698,6 +734,15 @@ def test_new_variants_keep_the_runs_paired_and_do_what_they_say(runs, variant_ru
     assert [row["search"]["reports"] for row in backed] == [row["search"]["reports"] for row in measured]
     assert all(row["search"]["points"] == [-1.0, 0.0, 1.0] and -1.0 <= row["search"]["beta"] <= 1.0 for row in backed)
     assert backed[1]["search"]["loss"] != measured[1]["search"]["loss"] and backed[1]["search"]["loss"][2] == measured[1]["search"]["loss"][1]
+    # The shrunk mean: the same rounds and reports; every round logs its noise scale (None where none can be told),
+    # and the model differs from the one of the mean over the senders.
+    shrunk = rounds["m7 line shrink"]
+    assert [row["search"]["reports"] for row in shrunk] == [row["search"]["reports"] for row in measured]
+    assert all("noise_scale" in row["search"] for row in shrunk) and any(row["search"]["noise_scale"] for row in shrunk)
+    assert all(row["search"]["noise_scale"] is None or row["search"]["noise_scale"] >= 0 for row in shrunk)
+    assert new_variant_runs["m7 line shrink"][1]["final_parameter_sha256"] != variant_runs["m7 line"][1]["final_parameter_sha256"]
+    config = read_json(Path(new_variant_runs["m7 line shrink"][0].output) / "config.json")
+    assert config["method_switches"]["fo_average"] == "shrunk" and "noise scale" in config["aggregation"]
     # Momentum on the backbone-only method: the first two rounds are the plain method's, later ones are not.
     plain = read_jsonl(Path(runs["m2"][0].output) / "rounds.jsonl")
     assert [row["task_loss"] for row in rounds["m2 mom90"][:2]] == [row["task_loss"] for row in plain[:2]]

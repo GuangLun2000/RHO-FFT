@@ -54,6 +54,10 @@ CONFIGS = {
     "ground_revised": ("m1", "fo_mean,line", "地面服务器版，用修订后的聚合和步长搜索（1 个地面站）"),
     # 2026-12-05 (hpc22): the search that can also take back part of the last step.
     "revised_back": ("m7", "fo_mean,line,back", "修订后的方法，推理芯片卫星也在上一步之前测损失、可以撤回上一步的一部分"),
+    # 2026-12-05 (hpc24): the mean over the senders shrunk by the measured noise scale (towards HO-FL's rule when few send).
+    "revised_shrink": ("m7", "fo_shrink,line", "修订后的方法，一阶平均按测出的噪声收缩（发来者少时向 HO-FL 的规则靠）"),
+    "ground_shrink": ("m1", "fo_shrink,line", "地面服务器版，一阶平均按测出的噪声收缩，加步长搜索（1 个地面站）"),
+    "shrink_hless2": ("m7", "fo_shrink,line,hless2", "修订后的方法，一阶平均按测出的噪声收缩，GPU 卫星显存少两档"),
 }
 GROUND_THREE = ["cambridge", "punta_arenas", "hartebeesthoek"]   # the three stations of config.GROUND_STATIONS
 
@@ -1035,6 +1039,85 @@ def hpc23(steps):
     return Session("hpc23", "RESISC45：面内数据差异和强星稀缺，补到五个种子", tuple(runs), (), (), notes)
 
 
+# --- hpc24 and hpc25: the mean over the senders shrunk by the measured noise scale (2026-12-05) -----------------------------
+SHRINK_TUNED = ("revised_shrink", "revised_shrink+hr", "ground_shrink+hr", "ground_shrink+hr+3gs")   # the step keys hpc25 needs
+
+
+def hpc24():
+    """The server step of the revised method whose first-order mean is shrunk by the round's measured noise scale
+    (``fo_shrink``): what hpc22 ran for ``back`` (steps 1 to 100, 12 simulated hours, validation; seeds 42 to 44 on all
+    three tasks, seed 42 with the head rule and with scarce backbone satellites), and the ground server with the
+    same aggregation, one and three stations, with the head rule (as hpc19 did for the mean over the senders)."""
+    runs, tunings = [], []
+
+    def grid(task, config="revised_shrink", seed=42, head_rows=False, pi_b=None, gs3=False):
+        labels = []
+        for step in STEPS_WIDE:
+            runs.append(Run(run_label(task, config, head_rows=head_rows, pi_b=pi_b, server_lr=step, seed=None if seed == 42 else seed,
+                                      prefix="tune-", gs3=gs3), task, config, seed=seed, hours=TUNE_HOURS, server_lr=step, head_rows=head_rows,
+                            pi_b=pi_b, gs3=gs3))
+            labels.append((step, runs[-1].label))
+        return tuple(labels)
+
+    for task in ("t3", "t2", "t1"):
+        tunings.append(Tuning(task, "revised_shrink", grid(task)))
+        for seed in ROBUST_SEEDS:
+            grid(task, seed=seed)
+    for task in ("t3", "t2"):
+        tunings.append(Tuning(task, "revised_shrink+hr", grid(task, head_rows=True)))
+    for task in ("t2", "t3"):
+        for pi_b in SCARCE_TUNED:
+            tunings.append(Tuning(task, f"revised_shrink+pib{pi_b:g}", grid(task, pi_b=pi_b)))
+    for gs3 in (False, True):
+        tunings.append(Tuning("t3", "ground_shrink+hr" + ("+3gs" if gs3 else ""), grid("t3", "ground_shrink", head_rows=True, gs3=gs3)))
+    notes = ("全部是 12 个仿真小时、验证集；服务器步长 1、3、10、30、100；种子 42 到 44（分类头按类别平均、强星稀缺、地面服务器版只有种子 42）。",
+             "按噪声收缩的平均：每一层的一阶更新原来除以发来者的人数 n（按发来者平均）；现在除以 n + c，c 是这一轮从各卫星自己的更新测出的噪声规模"
+             "（要多少颗卫星的平均，信号才和噪声一样大），最多到 HO-FL 的规则（除以所有计入的卫星）。发来者多的层几乎不变，"
+             "只有一两颗卫星发来、而这一轮的更新又很吵时，这一层的步子变小。")
+    return Session("hpc24", "按测出的噪声收缩的一阶平均：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc25(steps):
+    """The runs hpc24 selected steps for, test split, one simulated day, at the step selected with the usual data
+    (no re-selection for a regime, which a deployment could not do): the main table (RESISC45 with and without the
+    head rule, EuroSAT, HumAID; five seeds), the regimes where the mean over the senders swung or collapsed (RESISC45
+    within-plane spreads 0.1 and 0.5 with the head rule; backbone satellites invited with probability 0.1 and 0.05 on
+    RESISC45 and EuroSAT; the hybrid satellites two memory steps short with probability 0.1; three seeds), and the
+    ground server with the same aggregation (one and three stations, head rule, five seeds). ``steps``: hpc24's."""
+    keys = [("t3", "revised_shrink"), ("t3", "revised_shrink+hr"), ("t2", "revised_shrink"), ("t1", "revised_shrink"),
+            ("t3", "ground_shrink+hr"), ("t3", "ground_shrink+hr+3gs")]
+    missing = [key for key in keys if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc24 and read its report first")
+    runs = []
+    for task, rows in (("t3", False), ("t3", True), ("t2", False), ("t1", False)):
+        for seed in SEEDS:
+            runs.append(Run(run_label(task, "revised_shrink", head_rows=rows, seed=seed), task, "revised_shrink", seed=seed, eval_split="test",
+                            head_rows=rows, server_lr=steps[task, "revised_shrink" + ("+hr" if rows else "")]))
+    for alpha in (0.1, 0.5):
+        for seed in SEEDS[:3]:
+            runs.append(Run(run_label("t3", "revised_shrink", head_rows=True, seed=seed) + f"-sa{alpha:g}", "t3", "revised_shrink", seed=seed,
+                            eval_split="test", head_rows=True, satellite_alpha=alpha, server_lr=steps["t3", "revised_shrink+hr"]))
+    for task in ("t3", "t2"):
+        for pi_b in SCARCE_TUNED:
+            for seed in SEEDS[:3]:
+                runs.append(Run(run_label(task, "revised_shrink", pi_b=pi_b, seed=seed), task, "revised_shrink", seed=seed, eval_split="test",
+                                pi_b=pi_b, server_lr=steps[task, "revised_shrink"]))
+    for seed in SEEDS[:3]:
+        runs.append(Run(run_label("t3", "shrink_hless2", pi_b=0.1, seed=seed), "t3", "shrink_hless2", seed=seed, eval_split="test", pi_b=0.1,
+                        server_lr=steps["t3", "revised_shrink"]))
+    for gs3 in (False, True):
+        for seed in SEEDS:
+            runs.append(Run(run_label("t3", "ground_shrink", head_rows=True, seed=seed, gs3=gs3), "t3", "ground_shrink", seed=seed,
+                            eval_split="test", head_rows=True, gs3=gs3, server_lr=steps["t3", "ground_shrink+hr" + ("+3gs" if gs3 else "")]))
+    notes = ("测试集，24 个仿真小时；步长都是 hpc24 在常规数据上选的，面内数据差异、强星稀缺、显存少两档时不重新选（部署时做不到）。",
+             "主表：RESISC45（分类头平均与否）、EuroSAT、HumAID，种子 42 到 46；面内数据差异 α=0.1、0.5（分类头平均）、强星受邀概率 0.1、0.05"
+             "（RESISC45 和 EuroSAT）、GPU 卫星显存少两档且强星受邀 0.1，种子 42 到 44；地面服务器版 1 个和 3 个地面站（分类头平均），种子 42 到 46。",
+             "对照（同样的种子）在主表（hpc5、hpc8 等）、hpc3、hpc8、hpc9、hpc12、hpc18、hpc20、hpc21 里，由分析脚本配对比较。")
+    return Session("hpc25", "按测出的噪声收缩的一阶平均：测试集", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
-            "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23}
+            "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
+            "hpc24": hpc24, "hpc25": hpc25}
