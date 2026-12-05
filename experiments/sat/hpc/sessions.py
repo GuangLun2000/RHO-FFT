@@ -2457,10 +2457,25 @@ def hpc58(steps57, top57):
     return Session("hpc58", "只让强星训练，计算加到和我们的方法一样多：测试", tuple(runs), tuple(tunings), (), notes)
 
 
+# --- hpc61: the ground server at the all-day step on HumAID (2026-12-05, afternoon) ----------------------------------------
+def hpc61():
+    """HO-FL on a ground server with our step search and served average, HumAID, at the step the all-day rule selects
+    from hpc49's grids: 30 for one station and for three (the grid rule selected 3 and 100, hpc50). Test, a day,
+    seeds 42 to 46, paired with our method at its all-day step (30, hpc38): whether in-orbit exchange still leads
+    when every configuration takes the all-day rule (under the grid rule, hpc50: +9.6 against one station, +0.3
+    against three)."""
+    runs = [Run(run_label("t1", "ground_line_avg", gs3=gs3, server_lr=30.0, seed=seed), "t1", "ground_line_avg", seed=seed, eval_split="test",
+                server_lr=30.0, gs3=gs3) for gs3 in (False, True) for seed in SEEDS]
+    notes = ("HumAID，地面服务器版 HO-FL，加我们的步长搜索和平均模型，1 个和 3 个地面站；测试集，24 个仿真小时，种子 42 到 46。",
+             "步长 30：按全天平均的规则从 hpc49 的网格选出（1 个地面站和 3 个地面站都是 30；按整个网格里最后三次评估选的是 3 和 100，hpc50 用的是那两个）。"
+             "和我们的方法在全天平均规则下的步长 30（hpc38）按种子配对。")
+    return Session("hpc61", "HumAID：地面服务器版 HO-FL 加强版，按全天平均选的步长", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
             "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58,
-            "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60")}
+            "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61}
