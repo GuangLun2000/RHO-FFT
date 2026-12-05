@@ -45,7 +45,7 @@ def sessions(results):
     """``{name: (session, data)}`` for every session folder under ``results`` that can be built."""
     found = {}
     roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10",
-                                               "hpc11", "hpc12", "hpc13", "hpc14", "hpc15", "hpc16")}
+                                               "hpc11", "hpc12", "hpc13", "hpc14", "hpc15", "hpc16", "hpc17")}
     builders = {"hpc1": lambda: S.hpc1(), "hpc2": lambda: S.hpc2(), "hpc4": lambda: S.hpc4(),
                 "hpc3": lambda: S.hpc3(R.steps_from(roots["hpc2"], S.hpc2())),
                 "hpc5": lambda: S.hpc5({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
@@ -57,7 +57,8 @@ def sessions(results):
                 "hpc11": lambda: S.hpc11(R.steps_from(roots["hpc4"], S.hpc4())),
                 "hpc12": lambda: S.hpc12(R.steps_from(roots["hpc11"], S.hpc11(R.steps_from(roots["hpc4"], S.hpc4())))),
                 "hpc13": lambda: S.hpc13(), "hpc14": lambda: S.hpc14(R.steps_from(roots["hpc13"], S.hpc13())),
-                "hpc15": lambda: S.hpc15(), "hpc16": lambda: S.hpc16(R.steps_from(roots["hpc15"], S.hpc15()))}
+                "hpc15": lambda: S.hpc15(), "hpc16": lambda: S.hpc16(R.steps_from(roots["hpc15"], S.hpc15())),
+                "hpc17": lambda: S.hpc17(R.steps_from(roots["hpc4"], S.hpc4()))}
     for name, root in roots.items():
         if not (root / "runs").exists():
             continue
@@ -197,7 +198,7 @@ def bars(plt, rows, title, path, label_of=lambda row: SHORT.get(row["config"], r
     return {label_of(row): (row["final"]["mean"], row["final"]["sd"], row["done"]) for row in rows}
 
 
-MAIN_SOURCES = ("hpc3", "hpc5", "hpc8", "hpc10", "hpc12", "hpc16")      # one simulated day, test split: the seeds of a configuration may come from several
+MAIN_SOURCES = ("hpc3", "hpc5", "hpc8", "hpc10", "hpc12", "hpc16", "hpc17")      # one simulated day, test split: the seeds of a configuration may come from several
 OURS = ("revised", "revised_restart90", "revised_trend")
 
 
@@ -505,7 +506,7 @@ def regime_figure(plt, found, out):
     """Where the hybrid order pays off (hpc6 on EuroSAT and HumAID, hpc9 on RESISC45): the end accuracy against the
     within-plane concentration (the default 5 from the main table), and against the hybrid satellites' memory."""
     alpha_runs = {}
-    for name in ("hpc6", "hpc9", "hpc10", "hpc11"):
+    for name in ("hpc6", "hpc9", "hpc10", "hpc11", "hpc17"):
         if name not in found:
             continue
         session, data = found[name]
@@ -537,7 +538,7 @@ def regime_figure(plt, found, out):
     figure, axes = plt.subplots(1, len(panels) + (1 if memory else 0), figsize=(4.6 * (len(panels) + (1 if memory else 0)), 3.6), squeeze=False)
     summary = {"alpha": {}, "memory": {}}
     for axis, (task, rule) in zip(axes[0], panels):
-        for config in ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_noz", "per_node"):
+        for config in ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_noz", "revised_ztop", "per_node"):
             points = sorted((alpha, values) for (t, c, r, alpha), values in alpha_runs.items() if t == task and c == config and r == rule)
             if not points:
                 continue

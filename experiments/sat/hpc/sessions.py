@@ -802,5 +802,24 @@ def hpc16(steps):
     return Session("hpc16", "沿平均方向测步长：五个种子", tuple(runs), (), (), notes)
 
 
+# --- hpc17: forward-only satellites that backpropagate the top blocks, where their data differ most (2026-12-05) ------------
+def hpc17(steps):
+    """EXPLORATORY, CHANGES A HARDWARE ASSUMPTION (``ztop``): on RESISC45 with the head rule, forward-only satellites
+    that backpropagate the top blocks, (a) at the within-plane spreads of hpc9 (three seeds) and (b) with River held
+    only by them (three seeds), at the revised method's step: what one block of backpropagation on the weakest
+    satellites would add where their data are most their own. ``steps``: hpc4's."""
+    if ("t3", "revised+hr") not in steps:
+        raise KeyError("no selected server step for ('t3', 'revised+hr'): run hpc4 and read its report first")
+    step = steps["t3", "revised+hr"]
+    runs = [Run(run_label("t3", "revised_ztop", head_rows=True, seed=seed) + f"-sa{alpha:g}", "t3", "revised_ztop", seed=seed, server_lr=step,
+                eval_split="test", head_rows=True, satellite_alpha=alpha) for alpha in ALPHAS for seed in SEEDS[:3]]
+    runs += [Run(run_label("t3", "revised_ztop", zonly=True, head_rows=True, seed=seed), "t3", "revised_ztop", seed=seed, server_lr=step,
+                 eval_split="test", head_rows=True, zonly=True) for seed in SEEDS[:3]]
+    notes = ("探索，改变了硬件假设：推理芯片卫星反传最上面几层（ViT 12 层里的上 3 层）。RESISC45，分类头按类别平均，测试集，24 个仿真小时，"
+             "种子 42 到 44，用修订后的方法的步长；面内数据差异 α=0.1、0.5、100（和 hpc9、hpc11 的同种子运行比较），以及 River 只放在推理芯片卫星上（和 hpc5 比较）。",)
+    return Session("hpc17", "探索：推理芯片卫星反传最上面几层，在它们的数据最独特的地方", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
-            "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16}
+            "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
+            "hpc17": hpc17}
