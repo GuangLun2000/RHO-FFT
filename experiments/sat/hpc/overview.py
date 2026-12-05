@@ -59,7 +59,7 @@ def sessions(results):
     found = {}
     roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10",
                                                "hpc11", "hpc12", "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20",
-                                               "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28")}
+                                               "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29")}
     builders = {"hpc1": lambda: S.hpc1(), "hpc2": lambda: S.hpc2(), "hpc4": lambda: S.hpc4(),
                 "hpc3": lambda: S.hpc3(R.steps_from(roots["hpc2"], S.hpc2())),
                 "hpc5": lambda: S.hpc5({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
@@ -77,7 +77,8 @@ def sessions(results):
                 "hpc21": lambda: S.hpc21(R.steps_from(roots["hpc4"], S.hpc4())), "hpc22": lambda: S.hpc22(),
                 "hpc23": lambda: S.hpc23({**R.steps_from(roots["hpc4"], S.hpc4()), **R.steps_from(roots["hpc13"], S.hpc13())}),
                 "hpc24": lambda: S.hpc24(), "hpc25": lambda: S.hpc25(R.steps_from(roots["hpc24"], S.hpc24())),
-                "hpc26": lambda: S.hpc26(), "hpc27": lambda: S.hpc27(R.steps_from(roots["hpc26"], S.hpc26())), "hpc28": lambda: S.hpc28()}
+                "hpc26": lambda: S.hpc26(), "hpc27": lambda: S.hpc27(R.steps_from(roots["hpc26"], S.hpc26())), "hpc28": lambda: S.hpc28(),
+                "hpc29": lambda: S.hpc29(R.steps_from(roots["hpc28"], S.hpc28()))}
     for name, root in roots.items():
         if not (root / "runs").exists():
             continue
@@ -908,6 +909,85 @@ def shrink_figure(plt, found, out, results):
     return summary
 
 
+RULES = (("revised", "revised_shrink", "revised_all"), ("revised_hless2", "shrink_hless2", "all_hless2"),
+         ("ground_revised", "ground_shrink", "ground_line"))
+RULE_SETTINGS = (   # (text, task, head rows, backbone invitation, within-plane spread, three stations, family index of RULES)
+    ("RESISC45", "t3", False, None, None, False, 0), ("RESISC45, head rows", "t3", True, None, None, False, 0),
+    ("EuroSAT", "t2", False, None, None, False, 0), ("HumAID", "t1", False, None, None, False, 0),
+    ("RESISC45, head rows, spread 0.1", "t3", True, None, 0.1, False, 0), ("RESISC45, head rows, spread 0.5", "t3", True, None, 0.5, False, 0),
+    ("EuroSAT, spread 0.1", "t2", False, None, 0.1, False, 0), ("EuroSAT, spread 0.5", "t2", False, None, 0.5, False, 0),
+    ("HumAID, spread 0.1", "t1", False, None, 0.1, False, 0),
+    ("RESISC45, backbone invited 0.1", "t3", False, 0.1, None, False, 0), ("RESISC45, backbone invited 0.05", "t3", False, 0.05, None, False, 0),
+    ("EuroSAT, backbone invited 0.1", "t2", False, 0.1, None, False, 0), ("EuroSAT, backbone invited 0.05", "t2", False, 0.05, None, False, 0),
+    ("RESISC45, GPU sats 2 memory steps less, backbone 0.1", "t3", False, 0.1, None, False, 1),
+    ("Ground, 1 station, head rows", "t3", True, None, None, False, 2), ("Ground, 3 stations, head rows", "t3", True, None, None, True, 2),
+)
+RULE_NAMES = ("Mean over senders", "Noise-shrunk mean", "HO-FL's rule + search")
+RULE_COLOURS = ("#6a4ce2", "#0097a7", "#5d4037")
+
+
+def rules_figure(plt, found, out):
+    """The three first-order rules side by side (mean over the senders, noise-shrunk mean, HO-FL's rule; all with the
+    step search, each at the step selected with the usual data): (a) test accuracy after a day, the mean over the seeds
+    the three share; (b) the paired difference of the shrunk mean and HO-FL's rule, which tells whether measuring the
+    noise adds anything beyond dividing by all participants."""
+    if "hpc27" not in found:
+        return None
+    values = {}
+    for name, (session, data) in found.items():
+        for run in session.runs:
+            if run.hours != 24.0 or run.eval_split != "test" or run.faults or run.label.endswith("-retuned") or run.zonly:
+                continue
+            result = data["runs"].get(run.label)
+            if R.usable(result):
+                values.setdefault((run.task, run.config, run.head_rows, run.pi_b, run.satellite_alpha, run.gs3), {}).setdefault(
+                    run.seed, (100 * result["final"], name, run.label))
+    rows, summary = [], {}
+    for text, task, rule, pi_b, alpha, gs3, family in RULE_SETTINGS:
+        found_values = [values.get((task, config, rule, pi_b, alpha, gs3), {}) for config in RULES[family]]
+        seeds = sorted(set.intersection(*(set(v) for v in found_values)))
+        if len(seeds) < 2:
+            continue
+        means = [statistics.mean(v[s][0] for s in seeds) for v in found_values]
+        diffs = [found_values[1][s][0] - found_values[2][s][0] for s in seeds]
+        mean, se = statistics.mean(diffs), statistics.stdev(diffs) / len(diffs) ** 0.5
+        holds, reverse = all(d > 0 for d in diffs) and mean > 2 * se, all(d < 0 for d in diffs) and -mean > 2 * se
+        rows.append((text, means, mean, se, holds, reverse, len(seeds)))
+        summary[text] = {"seeds": seeds, "means": dict(zip(RULE_NAMES, means)), "shrunk_minus_all": diffs, "mean": mean, "se": se,
+                         "holds": holds, "reversed": reverse,
+                         "runs": {RULE_NAMES[i]: [found_values[i][s][1:] for s in seeds] for i in range(3)}}
+    if not rows:
+        return None
+    figure, axes = plt.subplots(1, 2, figsize=(14.0, 0.34 * len(rows) + 1.8), gridspec_kw={"width_ratios": [1.4, 1.0]})
+    axis = axes[0]
+    for index, (text, means, *_rest) in enumerate(reversed(rows)):
+        axis.plot([min(means), max(means)], [index, index], color="#cccccc", linewidth=1.0, zorder=1)
+        for value, colour, marker in zip(means, RULE_COLOURS, ("X", "p", "o")):
+            axis.scatter([value], [index], color=colour, marker=marker, s=34, zorder=2)
+    for name, colour, marker in zip(RULE_NAMES, RULE_COLOURS, ("X", "p", "o")):
+        axis.scatter([], [], color=colour, marker=marker, label=name)
+    axis.set_yticks(range(len(rows)))
+    axis.set_yticklabels([row[0] for row in reversed(rows)], fontsize=7)
+    axis.set_xlabel("Test accuracy after a day (%), mean over the seeds all three share")
+    axis.set_title("(a) Three first-order rules, all with the step search", fontsize=9)
+    axis.legend(fontsize=7, loc="lower left")
+    axis.grid(axis="x", alpha=0.3)
+    axis = axes[1]
+    for index, (text, means, mean, se, holds, reverse, n) in enumerate(reversed(rows)):
+        colour = "#0097a7" if holds else ("#5d4037" if reverse else "#b0bec5")
+        axis.barh(index, mean, xerr=2 * se, color=colour, capsize=2)
+        axis.text(max(mean + 2 * se, 0) + 0.3, index, f"{mean:+.1f} ({n})", va="center", fontsize=7)
+    axis.axvline(0, color="#333333", linewidth=0.8)
+    axis.set_yticks(range(len(rows)))
+    axis.set_yticklabels([])
+    axis.set_xlabel("Noise-shrunk mean minus HO-FL's rule (points, ±2 SE; seeds in brackets)")
+    axis.set_title("(b) Does measuring the noise add anything? (teal / brown: holds for every seed)", fontsize=9)
+    figure.tight_layout()
+    figure.savefig(out / "rules.png")
+    plt.close(figure)
+    return summary
+
+
 REACH = (("ideal", "hpc5", "t3-ideal-hr-s42"), ("revised", "hpc5", "t3-revised-hr-s42"), ("static", "hpc5", "t3-static-hr-s42"),
          ("ground+3gs", "hpc12", "t3-ground-3gs-hr-s42"), ("per_node", "hpc5", "t3-per_node-hr-s42"), ("backbone", "hpc5", "t3-backbone-hr-s42"),
          ("ground", "hpc12", "t3-ground-hr-s42"))
@@ -1177,6 +1257,7 @@ def main(argv=None):
                           ("reach", lambda: reach_figure(plt, found, out, args.results)),
                           ("classes", lambda: classes_figure(plt, found, out, args.results)),
                           ("shrink", lambda: shrink_figure(plt, found, out, args.results)),
+                          ("rules", lambda: rules_figure(plt, found, out)),
                           ("headline", lambda: headline_figure(plt, found, out)),
                           ("topology", lambda: topology_figure(plt, args.results, out))):
         summary[name] = builder()

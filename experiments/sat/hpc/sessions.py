@@ -1248,7 +1248,48 @@ def hpc28():
     return Session("hpc28", "两种新一阶规则下的按节点混合和静态分界：选服务器步长", tuple(runs), tuple(tunings), (), notes)
 
 
+def hpc29(steps):
+    """The hybrid-by-node and static baselines under the shrunk mean and under HO-FL's rule, test split, one simulated
+    day, at the steps hpc28 selected: the main table (RESISC45 with and without the head rule, hybrid by node also on
+    EuroSAT; five seeds), the within-plane spreads 0.1 and 0.5 on RESISC45 with the head rule and scarce backbone
+    satellites (0.1, 0.05; hybrid by node on both tasks at the steps re-selected for scarcity, the static version on
+    RESISC45 at its usual step, as hpc8, hpc14 and hpc20 did; three seeds). They pair with hpc25 and hpc27 seed by
+    seed. ``steps``: hpc28's."""
+    needed = [(task, f"per_node_{rule}{suffix}") for rule in ("shrink", "all")
+              for task, suffix in (("t3", ""), ("t3", "+hr"), ("t2", ""), ("t3", "+pib0.1"), ("t3", "+pib0.05"), ("t2", "+pib0.1"), ("t2", "+pib0.05"))]
+    needed += [("t3", f"static_{rule}{suffix}") for rule in ("shrink", "all") for suffix in ("", "+hr")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc28 and read its report first")
+    runs = []
+    for rule in ("shrink", "all"):
+        node, static = f"per_node_{rule}", f"static_{rule}"
+        for config, tasks in ((node, ("t3", "t2")), (static, ("t3",))):
+            for task in tasks:
+                for rows in ((False, True) if task == "t3" else (False,)):
+                    for seed in SEEDS:
+                        runs.append(Run(run_label(task, config, head_rows=rows, seed=seed), task, config, seed=seed, eval_split="test",
+                                        head_rows=rows, server_lr=steps[task, config + ("+hr" if rows else "")]))
+            for alpha in (0.1, 0.5):
+                for seed in SEEDS[:3]:
+                    runs.append(Run(run_label("t3", config, head_rows=True, seed=seed) + f"-sa{alpha:g}", "t3", config, seed=seed,
+                                    eval_split="test", head_rows=True, satellite_alpha=alpha, server_lr=steps["t3", config + "+hr"]))
+        for pi_b in SCARCE_TUNED:
+            for task in ("t3", "t2"):
+                for seed in SEEDS[:3]:
+                    runs.append(Run(run_label(task, node, pi_b=pi_b, seed=seed) + "-retuned", task, node, seed=seed, eval_split="test",
+                                    pi_b=pi_b, server_lr=steps[task, f"{node}+pib{pi_b:g}"]))
+            for seed in SEEDS[:3]:
+                runs.append(Run(run_label("t3", static, pi_b=pi_b, seed=seed), "t3", static, seed=seed, eval_split="test", pi_b=pi_b,
+                                server_lr=steps["t3", static]))
+    notes = ("测试集，24 个仿真小时；按节点混合和静态分界各用两种新一阶规则（按噪声收缩、HO-FL 的规则加步长搜索），步长是 hpc28 选的。",
+             "主表：RESISC45（分类头平均与否，两个对照都跑）和 EuroSAT（按节点混合），种子 42 到 46；面内数据差异 α=0.1、0.5（RESISC45 分类头平均）"
+             "和强星受邀 0.1、0.05（按节点混合在 RESISC45 和 EuroSAT 上用为稀缺重选的步长，静态分界在 RESISC45 上用常规步长），种子 42 到 44。",
+             "和 hpc25、hpc27 里同一规则下的我们的方法逐个种子配对。")
+    return Session("hpc29", "两种新一阶规则下的按节点混合和静态分界：测试集", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
-            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28}
+            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29}
