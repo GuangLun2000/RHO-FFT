@@ -52,6 +52,8 @@ CONFIGS = {
     # 2026-12-05 (hpc19): the ground server with the revised aggregation. Its cuts are HO-FL's fixed ones, the same as the
     # static version's, so against the static version it differs only in the exchange (ground station or laser ring).
     "ground_revised": ("m1", "fo_mean,line", "地面服务器版，用修订后的聚合和步长搜索（1 个地面站）"),
+    # 2026-12-05 (hpc22): the search that can also take back part of the last step.
+    "revised_back": ("m7", "fo_mean,line,back", "修订后的方法，推理芯片卫星也在上一步之前测损失、可以撤回上一步的一部分"),
 }
 GROUND_THREE = ["cambridge", "punta_arenas", "hartebeesthoek"]   # the three stations of config.GROUND_STATIONS
 
@@ -960,6 +962,79 @@ def hpc21(steps):
     return Session("hpc21", "RESISC45：GPU 卫星能反传几层，在数据差异大和强星稀缺时值多少", tuple(runs), (), (), notes, (), tuple(contrasts))
 
 
+# --- hpc22: the search that can take back part of the last step (variant back, 2026-12-05) ---------------------------------
+def hpc22():
+    """The server step of the revised method whose forward-only satellites also probe one step behind the model, so
+    that the search can take back part of a step that went too far (``back``): steps 1 to 100, 12 simulated hours,
+    validation, seeds 42 to 44 on all three tasks and seed 42 with the head rule on the vision tasks (as hpc7 and
+    hpc15 did for their variants), and seed 42 with scarce backbone satellites (invitation probability 0.1 and 0.05)
+    on EuroSAT and RESISC45, where the plain search swings (as hpc13 and hpc19 did for the others)."""
+    runs, tunings = [], []
+
+    def grid(task, seed=42, head_rows=False, pi_b=None):
+        labels = []
+        for step in STEPS_WIDE:
+            runs.append(Run(run_label(task, "revised_back", head_rows=head_rows, pi_b=pi_b, server_lr=step, seed=None if seed == 42 else seed,
+                                      prefix="tune-"), task, "revised_back", seed=seed, hours=TUNE_HOURS, server_lr=step, head_rows=head_rows, pi_b=pi_b))
+            labels.append((step, runs[-1].label))
+        return tuple(labels)
+
+    for task in ("t3", "t2", "t1"):
+        tunings.append(Tuning(task, "revised_back", grid(task)))
+        for seed in ROBUST_SEEDS:
+            grid(task, seed=seed)
+    for task in ("t3", "t2"):
+        tunings.append(Tuning(task, "revised_back+hr", grid(task, head_rows=True)))
+    for task in ("t2", "t3"):
+        for pi_b in SCARCE_TUNED:
+            tunings.append(Tuning(task, f"revised_back+pib{pi_b:g}", grid(task, pi_b=pi_b)))
+    notes = ("全部是 12 个仿真小时、验证集；服务器步长 1、3、10、30、100；种子 42 到 44（分类头按类别平均、强星稀缺的版本只有种子 42）。",
+             "可以往回走的测步长：推理芯片卫星在上一步之前（也就是上一轮的模型）、当前模型和往前一步三处测损失；"
+             "如果损失在上一步之前最小，说明上一步走过头了，这一轮就撤回上一步的一部分（最多撤回整步）。原来的测步长只能往前加，不能撤回。")
+    return Session("hpc22", "可以撤回上一步的测步长：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+# --- hpc23: the regime map and the scarce backbone satellites with five seeds (2026-12-05) ----------------------------------
+REGIME_T3_FIVE = REGIME_T3 + ("revised_noz", "static")
+SCARCE_T3_FIVE = ("ideal", "revised", "revised_nosearch", "static")
+SCARCE_T3_RETUNED = ("backbone", "per_node")
+
+
+def hpc23(steps):
+    """Seeds 45 and 46 for the two figures of where the method matters most, so that they stand on five seeds as the
+    main table does: (a) the within-plane spreads 0.1, 0.5 and 100 on RESISC45 with the head rule (hpc9, hpc11, hpc18:
+    seeds 42 to 44), plus the static version at 100 with all five seeds (hpc18 ran 0.1 and 0.5 only); (b) backbone
+    satellites invited with probability 0.1 and 0.05 (hpc8, hpc14, hpc18), the baselines at the steps hpc13 selected
+    for them. ``steps``: hpc4's and hpc13's."""
+    needed = ([("t3", config + "+hr") for config in REGIME_T3 + ("revised", "static")] + [("t3", config) for config in SCARCE_T3_FIVE]
+              + [("t3", f"{config}+pib{pi_b:g}") for config in SCARCE_T3_RETUNED for pi_b in SCARCE_TUNED])
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc4 and hpc13 and read their reports first")
+    runs, labels, contrasts = [], {}, []
+    for alpha in ALPHAS:
+        for config in REGIME_T3_FIVE:
+            seeds = SEEDS if (config == "static" and alpha == 100.0) else SEEDS[3:]
+            for seed in seeds:
+                label = run_label("t3", config, head_rows=True, seed=seed) + f"-sa{alpha:g}"
+                step = steps["t3", ("revised" if config == "revised_noz" else config) + "+hr"]
+                runs.append(Run(label, "t3", config, seed=seed, server_lr=step, eval_split="test", head_rows=True, satellite_alpha=alpha))
+    for pi_b in SCARCE_TUNED:
+        for config in SCARCE_T3_FIVE:
+            for seed in SEEDS[3:]:
+                runs.append(Run(run_label("t3", config, pi_b=pi_b, seed=seed), "t3", config, seed=seed, server_lr=steps["t3", config],
+                                eval_split="test", pi_b=pi_b))
+        for config in SCARCE_T3_RETUNED:
+            for seed in SEEDS[3:]:
+                runs.append(Run(run_label("t3", config, pi_b=pi_b, seed=seed) + "-retuned", "t3", config, seed=seed,
+                                server_lr=steps["t3", f"{config}+pib{pi_b:g}"], eval_split="test", pi_b=pi_b))
+    notes = ("RESISC45，测试集，24 个仿真小时，种子 45、46（种子 42 到 44 在 hpc8、hpc9、hpc11、hpc14、hpc18），让面内数据差异和强星稀缺两张图也有五个种子，和主表一样。",
+             "面内数据差异 α=0.1、0.5、100，分类头按类别平均：理想中心化、只让强星训练（也加动量）、修订后的方法、不测步长、按节点混合、去掉推理芯片卫星、静态版；"
+             "静态版在 α=100 时五个种子都在这里跑。各配置用 hpc4 选出的步长（去掉推理芯片卫星用修订后的方法的步长）。",
+             "强星受邀概率 0.1、0.05：理想中心化、修订后的方法、不测步长、静态版用 hpc4 的步长；只让强星训练和按节点混合用 hpc13 为稀缺时重新选出的步长。")
+    return Session("hpc23", "RESISC45：面内数据差异和强星稀缺，补到五个种子", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
-            "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21}
+            "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23}

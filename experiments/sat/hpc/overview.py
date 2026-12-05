@@ -26,7 +26,7 @@ COLOURS = {"ideal": ("#f47230", "s", "-"), "backbone": ("#00b894", "^", "-"), "b
            "static": ("#9a8700", "h", "-"), "static_nosearch": ("#9a8700", "h", ":"), "revised_ztop": ("#8e44ad", "8", "-."),
            "ground": ("#666666", "H", "-"), "ground_fill": ("#999999", "H", "--"), "neighbour": ("#8c564b", "d", "-"),
            "revised_restart90": ("#c0392b", "P", "-"), "revised_trend": ("#16a085", "D", "-"), "ground_revised": ("#333333", "H", "-."),
-           "revised_hmore": ("#3d2a99", "X", "--"), "revised_hless": ("#9d8cf0", "X", "--"), "revised_hless2": ("#c9c0f7", "X", "--")}
+           "revised_back": ("#d35400", "<", "-"), "revised_hmore": ("#3d2a99", "X", "--"), "revised_hless": ("#9d8cf0", "X", "--"), "revised_hless2": ("#c9c0f7", "X", "--")}
 SHORT = {"ideal": "Ideal centralised", "backbone": "Backbone only", "backbone_mom90": "Backbone only + momentum 0.9", "zo_flood": "ZO flooding",
          "full": "Full method (brief rule)", "revised": "Revised (step search)", "revised_nosearch": "Revised, no search",
          "revised_fixed90": "Revised, momentum 0.9", "fo_only": "No zeroth order", "revised_noz": "Revised, no forward-only sats",
@@ -34,7 +34,7 @@ SHORT = {"ideal": "Ideal centralised", "backbone": "Backbone only", "backbone_mo
          "static_nosearch": "Static cuts, no search", "revised_ztop": "Forward-only sats train top blocks*", "ground": "Ground server (HO-FL)",
          "revised_restart90": "Revised, momentum 0.9 + restart", "revised_trend": "Revised, search along the average step",
          "ground_fill": "Ground server, filled up", "neighbour": "Neighbour averaging (DFedSat)",
-         "ground_revised": "Ground server, revised rules", "revised_hmore": "Revised, GPU sats one memory step more",
+         "ground_revised": "Ground server, revised rules", "revised_back": "Revised, search that can step back", "revised_hmore": "Revised, GPU sats one memory step more",
          "revised_hless": "Revised, GPU sats one memory step less", "revised_hless2": "Revised, GPU sats two memory steps less"}
 
 
@@ -49,7 +49,7 @@ def sessions(results):
     found = {}
     roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10",
                                                "hpc11", "hpc12", "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20",
-                                               "hpc21")}
+                                               "hpc21", "hpc22", "hpc23")}
     builders = {"hpc1": lambda: S.hpc1(), "hpc2": lambda: S.hpc2(), "hpc4": lambda: S.hpc4(),
                 "hpc3": lambda: S.hpc3(R.steps_from(roots["hpc2"], S.hpc2())),
                 "hpc5": lambda: S.hpc5({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
@@ -64,7 +64,8 @@ def sessions(results):
                 "hpc15": lambda: S.hpc15(), "hpc16": lambda: S.hpc16(R.steps_from(roots["hpc15"], S.hpc15())),
                 "hpc17": lambda: S.hpc17(R.steps_from(roots["hpc4"], S.hpc4())), "hpc18": lambda: S.hpc18(R.steps_from(roots["hpc4"], S.hpc4())),
                 "hpc19": lambda: S.hpc19(), "hpc20": lambda: S.hpc20(R.steps_from(roots["hpc19"], S.hpc19())),
-                "hpc21": lambda: S.hpc21(R.steps_from(roots["hpc4"], S.hpc4()))}
+                "hpc21": lambda: S.hpc21(R.steps_from(roots["hpc4"], S.hpc4())), "hpc22": lambda: S.hpc22(),
+                "hpc23": lambda: S.hpc23({**R.steps_from(roots["hpc4"], S.hpc4()), **R.steps_from(roots["hpc13"], S.hpc13())})}
     for name, root in roots.items():
         if not (root / "runs").exists():
             continue
@@ -91,7 +92,7 @@ def step_points(found, hours=12.0):
     data): seed 42 of a configuration comes from hpc2 or hpc4, seeds 43 and 44 from hpc2 or hpc7. A run that diverged
     is left out and counted under ``"diverged"``."""
     points, diverged = {}, {}
-    for name in ("hpc2", "hpc4", "hpc7", "hpc15"):
+    for name in ("hpc2", "hpc4", "hpc7", "hpc15", "hpc22"):
         if name not in found:
             continue
         session, data = found[name]
@@ -113,7 +114,7 @@ def step_figure(plt, found, out):
     if "hpc2" not in found:
         return None
     points, diverged = step_points(found)
-    configs = ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_fixed90", "revised_restart90", "revised_trend", "full",
+    configs = ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_fixed90", "revised_restart90", "revised_trend", "revised_back", "full",
                "per_node")
     tasks = [task for task in ("t2", "t3", "t1") if any(key[0] == task for key in points)]
     figure, axes = plt.subplots(1, len(tasks), figsize=(4.8 * len(tasks), 3.8))
@@ -154,7 +155,7 @@ def tuned_figure(plt, found, out):
     """Best of the step grid per configuration (12 simulated hours, validation, seed 42), every task side by side:
     hpc2 (EuroSAT, HumAID) and hpc4 (ground server, neighbour averaging, RESISC45)."""
     best = {}
-    for name in ("hpc2", "hpc4", "hpc7", "hpc11", "hpc15"):
+    for name in ("hpc2", "hpc4", "hpc7", "hpc11", "hpc15", "hpc19", "hpc22"):
         if name not in found:
             continue
         for item in found[name][1]["tunings"]:
@@ -204,8 +205,8 @@ def bars(plt, rows, title, path, label_of=lambda row: SHORT.get(row["config"], r
     return {label_of(row): (row["final"]["mean"], row["final"]["sd"], row["done"]) for row in rows}
 
 
-MAIN_SOURCES = ("hpc3", "hpc5", "hpc8", "hpc10", "hpc12", "hpc16", "hpc17", "hpc18", "hpc20", "hpc21")      # one simulated day, test split: the seeds of a configuration may come from several
-OURS = ("revised", "revised_restart90", "revised_trend")
+MAIN_SOURCES = ("hpc3", "hpc5", "hpc8", "hpc10", "hpc12", "hpc16", "hpc17", "hpc18", "hpc20", "hpc21", "hpc23")      # one simulated day, test split: the seeds of a configuration may come from several
+OURS = ("revised", "revised_restart90", "revised_trend", "revised_back")
 
 
 def merged_main(found):
@@ -474,7 +475,7 @@ def headline_figure(plt, found, out):
     summary = {"gain_by_task": {name.replace("\n", " "): {"mean": gain, "se": se, "holds": holds} for name, gain, se, holds in gains}}
     # (b) within-plane spread, RESISC45 with the head rule
     alpha_runs = {}
-    for name in ("hpc9", "hpc11", "hpc16", "hpc17", "hpc18"):
+    for name in ("hpc9", "hpc11", "hpc16", "hpc17", "hpc18", "hpc23"):
         if name not in found:
             continue
         session, data = found[name]
@@ -503,11 +504,13 @@ def headline_figure(plt, found, out):
     # (c) scarce backbone satellites, RESISC45 without the head rule
     usual = day_runs(found, lambda run: None if run.zonly or run.head_rows or run.task != "t3" else (run.config, run.pi_b if run.pi_b is not None else 0.5))
     retuned = {}
-    if "hpc14" in found:
-        session, data = found["hpc14"]
+    for name in ("hpc14", "hpc23"):
+        if name not in found:
+            continue
+        session, data = found[name]
         for run in session.runs:
             result = data["runs"].get(run.label)
-            if R.usable(result):
+            if run.task == "t3" and run.pi_b is not None and run.label.endswith("-retuned") and R.usable(result):
                 retuned.setdefault((run.config, run.pi_b), {})[run.seed] = result
     axis = axes[2]
     summary["scarcity"] = {}
@@ -616,7 +619,7 @@ def scarcity_figure(plt, found, out):
     if not tasks:
         return None
     retuned = {}   # hpc14 (RESISC45) and hpc20 (EuroSAT): the scarce settings with each configuration's step selected again
-    for name in ("hpc14", "hpc20"):
+    for name in ("hpc14", "hpc20", "hpc23"):
         if name not in found:
             continue
         session, data = found[name]
@@ -662,7 +665,7 @@ def regime_figure(plt, found, out):
     """Where the hybrid order pays off (hpc6 on EuroSAT and HumAID, hpc9 on RESISC45): the end accuracy against the
     within-plane concentration (the default 5 from the main table), and against the hybrid satellites' memory."""
     alpha_runs = {}
-    for name in ("hpc6", "hpc9", "hpc10", "hpc11", "hpc16", "hpc17", "hpc18"):
+    for name in ("hpc6", "hpc9", "hpc10", "hpc11", "hpc16", "hpc17", "hpc18", "hpc23"):
         if name not in found:
             continue
         session, data = found[name]
@@ -753,7 +756,7 @@ def ladder_figure(plt, found, out):
     if "hpc21" not in found:
         return None
     values = {}
-    for name in ("hpc5", "hpc8", "hpc9", "hpc18", "hpc21"):
+    for name in ("hpc5", "hpc8", "hpc9", "hpc18", "hpc21", "hpc23"):
         if name not in found:
             continue
         session, data = found[name]
@@ -804,7 +807,7 @@ def reach_figure(plt, found, out, results):
 
     table = merged_main(found)
     spread = {}
-    for name in ("hpc9", "hpc18"):
+    for name in ("hpc9", "hpc18", "hpc23"):
         if name in found:
             session, data = found[name]
             for run in session.runs:
