@@ -21,7 +21,7 @@ When the brief and the code disagree, the code wins; say so in the report.
 
 | Path | Role |
 | --- | --- |
-| `ho_fl/sat/config.py` | `SatConfig`, task specifications, satellite classes, pinned dataset and model revisions |
+| `ho_fl/sat/config.py` | `SatConfig`, task specifications, satellite classes, pinned dataset and model revisions (since 2026-12-05 also task `t4`, HumAID on SmolLM3-3B, and scenario `s3`, 240 satellites, for training) |
 | `ho_fl/sat/roles.py` | Satellite numbering, classes, plane roots, in-plane hops, cut table |
 | `ho_fl/sat/scenario.py` | Orbits, eclipse, imaging, ground visibility, link geometry; builds and loads the trace |
 | `ho_fl/sat/links.py`, `energy.py` | Link rates and delays; compute time, power, batteries |
@@ -33,6 +33,7 @@ When the brief and the code disagree, the code wins; say so in the report.
 | `ho_fl/sat/datasets.py` | HumAID, EuroSAT, the two-level partition and its manifest |
 | `ho_fl/sat/engine.py` | Round loop, evaluation, run directory |
 | `ho_fl/sat/selfcheck.py`, `calibrate.py` | Correctness checks on a loaded model; GPU memory per cut |
+| `ho_fl/sat/bench.py` | Measured cost of one participation of every kind (time, GPU memory, FLOPs) and the map from a ledger row to it |
 | `ho_fl/sat/cli.py` | Entry points `ho-fl-sat-*` (`tune`, `topology`, `figures` are placeholders) |
 | `ho_fl/sat/testing.py` | Tiny synthetic assets for CPU tests and `--tiny` dry runs |
 | `experiments/sat/e0/` | Pipeline of gate G0 and of the method study that followed it (`e0.py`, stage `study`), its feedback report (`digest.py`) and the figures of a session (`plots.py`); `expected.json` pins the trace and partition hashes |

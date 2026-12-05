@@ -1,0 +1,256 @@
+"""Measured cost of every compared method: GPU time, floating-point operations and memory per satellite class and
+simulated day, from the benchmark of one participation of every kind (ho_fl.sat.bench, session bench1 on an MI355X)
+and the ledgers of the test runs (every participation of a run maps to the operations it computed,
+``bench.operation_of``). Usual data, test, a day, seeds 42 to 46; the accuracy is the served average where the run
+records it, else the replica (the original baselines), as in baselines.py.
+
+Two totals: as the simulation computes them (every operation by itself) and as a satellite would (a prober's pass at
+the model it holds is the pass its head is trained from, or, on the text task without a head, its only use: so a
+participation that trains the head and probes costs the probe, 3E forward passes, as policy.py charges it).
+Usage: python cost_bench.py [--bench <dir with t1/ t2/ t3/>] [--json out.json] [--figure out.png]"""
+import io, contextlib, json, statistics, sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+with contextlib.redirect_stdout(io.StringIO()):
+    import table_final as T
+    import baselines as B
+from ho_fl.sat.bench import operation_of
+
+FEEDBACK = Path(__file__).resolve().parents[4] / "colab_results_feedback"
+ROOTS = (T.R, FEEDBACK / "5_HPC_resluts_2")   # the morning's sessions, then the afternoon's
+CLASSES = ("B", "H", "Z")
+COUNT = {"B": 12, "H": 48, "Z": 60}   # satellites of each class in the 120 of scenario s1
+SEEDS = range(42, 47)
+
+
+def argument(name, default=None):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+
+
+def find(label):
+    for root in ROOTS:
+        hits = sorted(Path(p) for p in root.glob(f"*/runs/{label}") if (Path(p) / "summary.json").exists() and not Path(p).parent.parent.name.startswith("e3"))
+        if hits:
+            return hits[0]
+    return None
+
+
+def load_bench(directory):
+    out = {}
+    for task in ("t1", "t2", "t3"):
+        path = Path(directory) / task / "bench.json"
+        if path.exists():
+            result = json.loads(path.read_text())
+            result["by_key"] = {row["operation"]: row for row in result["rows"]}
+            out[task] = result
+    return out
+
+
+def run_cost(run, bench):
+    """Per class: participations, GPU seconds, FLOPs, the largest working memory of one participation (bytes; at full
+    prompt length for the text task) per simulated day, and the operations that were missing from the benchmark."""
+    config = json.loads((run / "config.json").read_text())
+    variants = [part.strip() for part in config.get("variant", "").split(",")]
+    search, depth, scale = "line" in variants or "line_b" in variants, bench["depth"], 24.0 / float(config["hours"])
+    q_scale = (1 + config.get("q", 2)) / (1 + bench["q"])   # the zeroth-order part grows with the directions per step
+    keys = bench["by_key"]
+    totals = {k: {"participations": 0.0, "seconds": 0.0, "flops": 0.0, "seconds_shared": 0.0, "flops_shared": 0.0, "memory": 0,
+                  "operations": {}} for k in CLASSES}
+    missing = set()
+    for line in (run / "ledger.jsonl").read_text().splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        kind, cut, zo = row["kind"], row["cut"], bool(row.get("zo"))
+        probed = search and zo and row["round"] >= 1
+        ops = operation_of(cut, zo, depth, search, probed)
+        cell = totals[kind]
+        cell["participations"] += scale
+        for op in ops:
+            got = keys.get(op)
+            if got is None:
+                missing.add(op)
+                continue
+            factor = q_scale if got["zo"] and op != "head" else 1.0
+            seconds = got["median_s"] * factor
+            flops = got["flops"] * factor
+            cell["seconds"] += scale * seconds
+            cell["flops"] += scale * flops
+            cell["operations"][op] = cell["operations"].get(op, 0) + scale
+            if not (op == "head" and "probe" in ops):   # shared with the probe's pass at the model
+                cell["seconds_shared"] += scale * seconds
+                cell["flops_shared"] += scale * flops
+            memory = got["working_bytes_full_length"] or got["working_bytes"] or 0
+            cell["memory"] = max(cell["memory"], memory)
+    return totals, missing, config
+
+
+def accuracy(run):
+    row = T.curve(run)[-1]
+    return 100 * row.get("averaged_accuracy", row["accuracy"]), "averaged_accuracy" in row
+
+
+def table(bench):
+    out = {}
+    for title, pattern in B.TASKS:
+        task = pattern[:2]
+        if task not in bench:
+            continue
+        rows = []
+        for config, name, family in B.ROWS:
+            label_config = B.MOVED.get(task, {}).get(config, config)
+            costs, accs, served, missing, where = [], [], [], set(), set()
+            for seed in SEEDS:
+                run = find(pattern.format(c=label_config, s=seed))
+                if run is None:
+                    continue
+                totals, lost, _ = run_cost(run, bench[task])
+                costs.append(totals)
+                value, is_served = accuracy(run)
+                accs.append(value)
+                served.append(is_served)
+                missing |= lost
+                where.add(run.parent.parent.name)
+            if not costs:
+                continue
+            mean = lambda key, k: statistics.mean(c[k][key] for c in costs)  # noqa: E731
+            cells = {k: {"participations": mean("participations", k), "seconds": mean("seconds", k), "flops": mean("flops", k),
+                         "seconds_shared": mean("seconds_shared", k), "flops_shared": mean("flops_shared", k),
+                         "memory": max(c[k]["memory"] for c in costs),
+                         "operations": {op: statistics.mean(c[k]["operations"].get(op, 0) for c in costs)
+                                        for op in sorted({op for c in costs for op in c[k]["operations"]})}} for k in CLASSES}
+            rows.append({"config": config, "name": name, "family": family, "seeds": len(costs), "accuracy": statistics.mean(accs),
+                         "served": all(served), "classes": cells, "seconds": sum(cells[k]["seconds"] for k in CLASSES),
+                         "flops": sum(cells[k]["flops"] for k in CLASSES), "seconds_shared": sum(cells[k]["seconds_shared"] for k in CLASSES),
+                         "flops_shared": sum(cells[k]["flops_shared"] for k in CLASSES), "missing": sorted(missing), "sessions": sorted(where)})
+        out[task] = {"title": title, "rows": rows}
+    return out
+
+
+def to_match(result):
+    """Compute our method spends until its mean curve (replica, seeds 42 to 46, hourly) first reaches each other
+    method's accuracy at the end of the day, against what that method spends in the whole day (shared totals; our
+    participations are spread evenly over the day). Replica for every method, as in speed.py."""
+    import speed
+    out = {}
+    for title, pattern in B.TASKS:
+        task = pattern[:2]
+        if task not in result:
+            continue
+        rows = {row["config"]: row for row in result[task]["rows"]}
+        ours, _ = speed.mean_curve(pattern, "all_avg")
+        if ours is None or "all_avg" not in rows:
+            continue
+        lines = []
+        for config, row in rows.items():
+            if config in ("all_avg", "ideal_avg"):
+                continue
+            theirs, n = speed.mean_curve(pattern, B.MOVED.get(task, {}).get(config, config))
+            if theirs is None:
+                continue
+            target = theirs[-1]
+            hour = next((h for h in range(len(ours)) if ours[h] >= target), None)
+            spent = None if hour is None else hour / (len(ours) - 1) * rows["all_avg"]["seconds_shared"]
+            lines.append({"config": config, "name": row["name"], "target": target, "hour": hour, "ours_seconds": spent,
+                          "their_seconds": row["seconds_shared"], "ratio": None if not spent else row["seconds_shared"] / spent})
+        out[task] = {"title": title, "rows": lines}
+    return out
+
+
+def render_match(match):
+    lines = ["## 达到同样准确率要多少计算（复本，五个种子的平均曲线）", "",
+             "我们的方法的平均曲线第一次达到对照一天结束时的准确率的时刻，到那时我们的方法用掉的计算（共用后的 GPU 秒，参与在一天里均匀分布），和对照一整天用的计算。", ""]
+    for task, block in match.items():
+        lines += [f"### {block['title']}", "", "| 对照 | 对照一天结束时 | 我们的方法到达的时刻 | 我们的方法到那时用的 GPU 秒 | 对照一天用的 GPU 秒 | 倍数 |",
+                  "| --- | --- | --- | --- | --- | --- |"]
+        for row in block["rows"]:
+            if row["hour"] is None:
+                lines.append(f"| {row['name']} | {row['target']:.1f} | 一天内没有到达 | — | {row['their_seconds']:.0f} | — |")
+            else:
+                ratio = f"{row['ratio']:.1f}" if row["ratio"] else "—"
+                lines.append(f"| {row['name']} | {row['target']:.1f} | 第 {row['hour']} 小时 | {row['ours_seconds']:.0f} | {row['their_seconds']:.0f} | {ratio} |")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def gb(value):
+    return f"{value / 1e9:.2f}" if value else "0"
+
+
+def render_bench(bench):
+    lines = []
+    for task in ("t3", "t2", "t1"):
+        if task not in bench:
+            continue
+        result = bench[task]
+        lines += [f"### {task}：{result['model']}，{result['depth']} 块，批 {'x'.join(str(n) for n in result['batch_shape'])}，E={result['E']}，q={result['q']}，"
+                  f"{result['device']}，权重 {gb(result['weights_bytes'])} GB", "",
+                  "| 操作 | 一次参与的时间 ms（四分位） | 工作显存 GB | 满长度工作显存 GB | GFLOP | 前向当量（实测 / 模型） |", "| --- | --- | --- | --- | --- | --- |"]
+        for row in result["rows"]:
+            full = gb(row["working_bytes_full_length"]) if row["working_bytes_full_length"] else "—"
+            lines.append(f"| {row['operation']} | {1000 * row['median_s']:.1f}（{1000 * row['q1_s']:.1f}–{1000 * row['q3_s']:.1f}） | {gb(row['working_bytes'])} | {full} | "
+                         f"{row['flops'] / 1e9:.1f} | {row['forward_equivalents_measured']:.2f} / {row['forward_equivalents_model']:.2f} |")
+        lines.append("")
+    return lines
+
+
+def render(result, bench):
+    lines = ["## 每种操作一次的成本（实测）", ""] + render_bench(bench) + ["## 每个方法一天的计算量（实测单价 × 账本里的参与）", ""]
+    for task, block in result.items():
+        weights = bench[task]["weights_bytes"]
+        lines += [f"### {block['title']}", "",
+                  "| 方法 | 种子 | 准确率 | 每天参与次数（强星 / GPU 卫星 / 推理芯片卫星） | 每天 GPU 秒（强星 / GPU / 推理芯片 / 合计） | 卫星上共用第 0 点后的合计 GPU 秒 | "
+                  "每天 TFLOP 合计（共用后） | 一次参与的最大工作显存 GB（强星 / GPU / 推理芯片；另加权重 " + gb(weights) + " GB） |",
+                  "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for row in block["rows"]:
+            c = row["classes"]
+            accuracy_text = f"{row['accuracy']:.1f}" + ("" if row["served"] else "（复本）")
+            lines.append(f"| {row['name']} | {row['seeds']} | {accuracy_text} | " + " / ".join(f"{c[k]['participations']:.0f}" for k in CLASSES)
+                         + " | " + " / ".join(f"{c[k]['seconds']:.0f}" for k in CLASSES) + f" / {row['seconds']:.0f} | {row['seconds_shared']:.0f} | "
+                         + f"{row['flops'] / 1e12:.0f}（{row['flops_shared'] / 1e12:.0f}） | "
+                         + " / ".join(gb(c[k]["memory"]) for k in CLASSES) + " |" + (f" 缺 {row['missing']}" if row["missing"] else ""))
+        lines.append("")
+    return "\n".join(lines)
+
+
+def figure(result, path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, axes = plt.subplots(1, len(result), figsize=(5 * len(result), 4.2))
+    axes = [axes] if len(result) == 1 else axes
+    names = {"all_avg": "ours", "ideal_avg": "ideal", "backbone_avg": "backbone only", "per_node_all_avg": "hybrid by node +search",
+             "static_all_avg": "static cut +search", "full": "brief's full method", "ground_line_avg": "HO-FL ground +search",
+             "ground_line_avg-3gs": "HO-FL ground +search 3gs", "ground": "HO-FL ground", "ground-3gs": "HO-FL ground 3gs",
+             "per_node_brief": "HDO (by node)", "neighbour": "DFedSat (neighbours)", "zo_flood": "ZO flooding"}
+    for ax, (task, block) in zip(axes, result.items()):
+        for row in block["rows"]:
+            ours = row["config"] == "all_avg"
+            if row["config"] == "ideal_avg":   # a central reference, not a constellation
+                continue
+            ax.scatter(row["seconds_shared"] / 60, row["accuracy"], s=60 if ours else 30, color="crimson" if ours else "0.35", zorder=3)
+            ax.annotate(names.get(row["config"], row["config"]), (row["seconds_shared"] / 60, row["accuracy"]), fontsize=7, xytext=(3, 2),
+                        textcoords="offset points")
+        ax.set_xlim(left=0)
+        ax.set_xlabel("GPU minutes per simulated day, whole constellation (MI355X)")
+        ax.set_ylabel("test accuracy after a day (%)")
+        ax.set_title(block["title"].split("（")[0] if task != "t3" else "RESISC45 (head rule)")
+        ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=160)
+
+
+if __name__ == "__main__":
+    bench = load_bench(argument("--bench", FEEDBACK / "5_HPC_resluts_2" / "bench1"))
+    if not bench:
+        raise SystemExit("no bench.json found: give --bench <directory holding t1/ t2/ t3/>")
+    result = table(bench)
+    print(render(result, bench))
+    match = to_match(result)
+    print(render_match(match))
+    if argument("--json"):
+        Path(argument("--json")).write_text(json.dumps({"bench": {t: {k: v for k, v in b.items() if k != "by_key"} for t, b in bench.items()},
+                                                        "methods": result, "to_match": match}, ensure_ascii=False, indent=1))
+    if argument("--figure"):
+        figure(result, argument("--figure"))
