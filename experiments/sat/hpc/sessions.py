@@ -1812,8 +1812,59 @@ def hpc41(steps):
     return Session("hpc41", "显存阶梯（平均模型，五个种子）；HumAID 面内数据差异 0.5", tuple(runs), (), (), notes)
 
 
+# --- hpc42: the ground server and the method without its forward-only satellites through the served model; the
+# method's step grid without the search (2026-12-05) -----------------------------------------------------------------
+CONFIGS.update({
+    "ground_line_avg": ("m1", "line,orbit_avg", "地面服务器版 HO-FL，加步长搜索（也评估一个轨道周期的平均模型）"),
+    "all_noz_avg": ("m7", "line,no_z,orbit_avg", "修订后的方法（一阶部分除以全部参与者），去掉推理芯片卫星（也评估一个轨道周期的平均模型）"),
+    "all_nosearch": ("m7", "line,zo_zeroed", "修订后的方法（一阶部分除以全部参与者），推理芯片卫星照样测，但不用测出的步长"),
+})
+
+
+def hpc42(steps):
+    """Three readings the main comparison through the served model still lacks. (a) In orbit against a ground server:
+    HO-FL with a ground station as its server, with the same rule and search (one and three stations; hpc27 measured
+    our method 11.6 and 3.0 points ahead on the replica), RESISC45 with the head rule, five seeds. (b) Without the
+    forward-only satellites (hpc31 on the replica: -0.4 with the usual data, +2.2 and +1.6 at spreads 0.5 and 0.1),
+    RESISC45 with the head rule, five seeds. Both at the steps hpc26 selected. (c) What the forward-only satellites'
+    search is worth under HO-FL's rule: our method with the probes taken and the extension left out (zo_zeroed), on
+    hpc26's grid (steps 1 to 100, 12 simulated hours, validation, seeds 42 to 44, RESISC45, EuroSAT, HumAID), paired
+    run for run with hpc26's grid of the method with the search. Under the mean over the senders (hpc1) the search
+    made the step nearly irrelevant (EuroSAT at step 1: 93.3 with, 65.8 without) and added nothing at the best step.
+    ``steps``: hpc26's."""
+    needed = [("t3", "revised_all+hr"), ("t3", "ground_line+hr"), ("t3", "ground_line+hr+3gs")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc26's root")
+    runs, tunings = [], []
+    for gs3 in (False, True):
+        key = "ground_line+hr" + ("+3gs" if gs3 else "")
+        for seed in SEEDS:
+            runs.append(Run(run_label("t3", "ground_line_avg", head_rows=True, seed=seed, gs3=gs3), "t3", "ground_line_avg", seed=seed,
+                            eval_split="test", head_rows=True, gs3=gs3, server_lr=steps["t3", key]))
+    for alpha in (None, 0.5, 0.1):
+        for seed in SEEDS:
+            runs.append(Run(run_label("t3", "all_noz_avg", head_rows=True, seed=seed) + (f"-sa{alpha:g}" if alpha is not None else ""), "t3",
+                            "all_noz_avg", seed=seed, eval_split="test", head_rows=True, satellite_alpha=alpha,
+                            server_lr=steps["t3", "revised_all+hr"]))
+    for task in ("t3", "t2", "t1"):
+        for seed in (42,) + ROBUST_SEEDS:
+            labels = []
+            for step in STEPS_WIDE:
+                runs.append(Run(run_label(task, "all_nosearch", server_lr=step, seed=None if seed == 42 else seed, prefix="tune-"), task,
+                                "all_nosearch", seed=seed, hours=TUNE_HOURS, server_lr=step))
+                labels.append((step, runs[-1].label))
+            if seed == 42:
+                tunings.append(Tuning(task, "all_nosearch", tuple(labels)))
+    notes = ("(a) 地面服务器版 HO-FL（和我们的方法同样的一阶规则和步长搜索，1 个和 3 个地面站，hpc26 选的步长）和 (b) 去掉推理芯片卫星"
+             "（常规数据、面内数据差异 0.5 和 0.1）：RESISC45，分类头按类别平均，测试集，24 个仿真小时，种子 42 到 46，同时评估平均模型。",
+             "(c) 步长搜索值多少：推理芯片卫星照样测三个损失，但测出的延长量不用；hpc26 同样的网格（步长 1 到 100，12 个仿真小时，验证集，"
+             "种子 42 到 44，RESISC45、EuroSAT、HumAID），和带搜索的同一组运行逐个配对。")
+    return Session("hpc42", "地面服务器和去掉推理芯片卫星（平均模型）；步长搜索值多少", tuple(runs), tuple(tunings), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
-            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41}
+            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42}
