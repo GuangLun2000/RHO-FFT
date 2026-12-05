@@ -19,22 +19,25 @@ would go to start-up.
 
 ## Sessions
 
-- `hpc1`, 66 runs:
-  - the server step of every configuration on both tasks (1, 3, 10 and 30; 12 simulated hours, validation split);
-  - the controls that the claim about the step-length search needs: the step measured by the backbone satellites
-    instead, and a fixed coefficient instead of the measured one;
-  - the rule for the rows of the head, on the split in which River is held by forward-only satellites alone and on
-    the usual split;
-  - every run of the method study of 2026-12-04 again, with its settings unchanged. The report puts each next to
-    the earlier run (`--previous-root`), which checks that the new code, with its switches off, gives the same
-    results on the same kind of GPU.
-- `hpc2`: the main configurations with their selected steps, three seeds, test split, plus the backbone satellites
-  made scarcer. It needs `--tuned-from <hpc1 root>` and the research lead's decision on the head rule
-  (`HEAD_ROWS_FOR_ALL` in `sessions.py`).
+- `hpc1` (run on 2026-12-05, job 42534966), 66 runs:
+  - the server step of the first configurations;
+  - the two controls of the step-length search;
+  - the head rule;
+  - the 12-04 study repeated.
+- `hpc2`, 285 runs, all 12 simulated hours on the validation split:
+  - the server-step grid 1 to 100 for every configuration on both tasks;
+  - EuroSAT again with the head rule;
+  - two more seeds over all steps for the configurations whose sensitivity to the step is the question.
+- `hpc3`, 270 runs, one simulated day on the test split. It needs `--tuned-from <hpc2 root>`.
+  - the main comparison: every configuration, five seeds, its selected step, EuroSAT with and without the head rule;
+  - backbone satellites made scarcer;
+  - the class held by forward-only satellites alone;
+  - paired contrasts over seeds by the criterion of brief §10.3.
+- `selfcheck` (job script only): the correctness checks on the real models for gate G0.
 
-`python experiments/sat/hpc/launch.py plan --session hpc1 --gpus 8 --per-gpu 3` lists the runs and estimates the
-wall time and GPU-hours. The estimate assumes that sharing a GPU makes each run 1.5x slower; that factor has not been
-measured yet.
+A session can run on several nodes at once: `sbatch --array=0-<n-1> --export=...,SHARDS=<n>`. Each node runs the
+shard of the runs that `launch.py --shard i/n` assigns it, balanced by expected work. The shards write
+`session.<i>of<n>.json`; the report and the monitor merge them.
 
 ## How a session runs
 

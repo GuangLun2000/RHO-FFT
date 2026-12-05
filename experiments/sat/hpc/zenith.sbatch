@@ -4,6 +4,7 @@
 #   sbatch --export=SESSION=hpc1,RUN=<session root>,BUNDLE=<git bundle of the code> --time=03:00:00 \
 #          --output=<project dir>/logs/%x-%j.out experiments/sat/hpc/zenith.sbatch
 #
+# Several nodes: sbatch --array=0-<n-1> --export=...,SHARDS=<n> (one node per shard; the shards split the runs).
 # Optional: PER_GPU (default 3), ONLY (run labels joined by "+": sbatch --export splits its own list at commas),
 # TUNED_FROM (hpc2: root of the hpc1 session), PREVIOUS (root of an earlier session whose runs this one repeats; the
 # report compares them), W, WHEELS, UV, CACHE. A pre-flight on one GPU: sbatch --gres=gpu:1 -c 16 --export=...,ONLY=...
@@ -52,10 +53,19 @@ echo "environment installed from $WHEELS ($(( $(date +%s) - started )) s)"
 /usr/bin/python3.11 experiments/sat/hpc/stage.py --threads 32 "$CACHE" "$STAGE/cache" || { echo "staging the cache failed"; exit 1; }
 rm -rf "$STAGE/uv-cache"
 echo "code, environment and cache in memory after $(( $(date +%s) - started )) s"
-# 2. The session.
+# 2. The session. SESSION=selfcheck runs the correctness checks on the real models instead (gate G0, brief E0-a
+#    items 2 to 5: experiments/sat/e0/e0.py, stage selfcheck); one GPU is enough for it.
+if [ "$SESSION" = "selfcheck" ]; then
+  "$STAGE/env/bin/python" experiments/sat/e0/e0.py selfcheck --root "$RUN" --cache-dir "$STAGE/cache" --device cuda
+  code=$?
+  rsync -a "$STAGE/cache/sat/" "$CACHE/sat/"
+  echo "self-check exit code: $code at $(date -Is)"
+  exit $code
+fi
 "$STAGE/env/bin/python" experiments/sat/hpc/launch.py run --session "$SESSION" --root "$RUN" --cache-dir "$STAGE/cache" \
       --gpus "${SLURM_GPUS_ON_NODE:-8}" --per-gpu "${PER_GPU:-3}" ${TUNED_FROM:+--tuned-from "$TUNED_FROM"} \
-      ${PREVIOUS:+--previous-root "$PREVIOUS"} ${ONLY:+--only "${ONLY//+/,}"}
+      ${PREVIOUS:+--previous-root "$PREVIOUS"} ${ONLY:+--only "${ONLY//+/,}"} \
+      ${SHARDS:+--shard "${SLURM_ARRAY_TASK_ID:-0}/$SHARDS"}
 code=$?
 # 3. Files the runs created in the cache (partitions, token caches) go back to the project storage for later jobs.
 rsync -a "$STAGE/cache/sat/" "$CACHE/sat/" && echo "cache files created in this job copied back"

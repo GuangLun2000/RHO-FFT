@@ -27,6 +27,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 SSH = ["ssh", "-o", "ControlMaster=no", "-o", "BatchMode=yes", "-o", "ProxyCommand=false"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    import report as R   # merges the records of a session run in shards
+except Exception:  # noqa: BLE001 - the monitor still works on an unsharded session without it
+    R = None
 WORDS = {"COMPLETED": "完成", "DIVERGED": "发散", "FAILED": "失败", "RUNNING": "运行中", "PENDING": "排队中", "CONFIGURING": "开机中",
          "CANCELLED": "已取消", "TIMEOUT": "超时", "NODE_FAIL": "节点故障", "OUT_OF_MEMORY": "内存不足"}
 
@@ -70,26 +75,33 @@ def sync(host, remote, local, job_log):
 
 
 def job_state(host, job):
+    """The state of a job, or of all tasks of a job array (one per shard): RUNNING while any task runs."""
     if not job:
         return None
     command = (f"squeue -h -j {job} -o '%T|%M|%l|%N' 2>/dev/null; echo '--'; "
-               f"sacct -X -n -P -j {job} -o State,Elapsed,NodeList 2>/dev/null | head -1")
+               f"sacct -X -n -P -j {job} -o State,Elapsed,NodeList 2>/dev/null")
     done = subprocess.run([*SSH, host, command], capture_output=True, text=True, timeout=60)
     if done.returncode == 255:
         return {"state": "NO CONNECTION"}
     live, _, history = done.stdout.partition("--")
-    if live.strip():
-        state, elapsed, limit, node = (live.strip().splitlines()[0].split("|") + ["", "", "", ""])[:4]
-        return {"state": state, "elapsed": elapsed, "limit": limit, "node": node}
-    if history.strip():
-        state, elapsed, node = (history.strip().split("|") + ["", "", ""])[:3]
-        return {"state": state.split()[0], "elapsed": elapsed, "node": node}
+    rows = [(line.split("|") + ["", "", "", ""])[:4] for line in live.strip().splitlines() if line.strip()]
+    if rows:
+        states = [row[0] for row in rows]
+        state = "RUNNING" if "RUNNING" in states else states[0]
+        nodes = ",".join(sorted({row[3] for row in rows if row[3]}))
+        return {"state": state, "elapsed": max(row[1] for row in rows), "limit": rows[0][2], "node": nodes,
+                "tasks": f"{states.count('RUNNING')}/{len(states)}" if len(states) > 1 else None}
+    past = [(line.split("|") + ["", "", ""])[:3] for line in history.strip().splitlines() if line.strip()]
+    if past:
+        states = [row[0].split()[0] for row in past]
+        state = "COMPLETED" if all(item == "COMPLETED" for item in states) else next(item for item in states if item != "COMPLETED")
+        return {"state": state, "elapsed": max(row[1] for row in past), "node": ",".join(sorted({row[2] for row in past if row[2]}))}
     return {"state": "UNKNOWN"}
 
 
 def progress(local):
-    """What the copied files say: the plan, every run's state and round, the work done."""
-    record = read_json(local / "session.json") or {}
+    """What the copied files say: the plan, every run's state and round, the work done (all shards together)."""
+    record = R.launch_record(local) if R else (read_json(local / "session.json") or {})
     plan = record.get("plan") or []
     rows, work_total, work_done = [], 0.0, 0.0
     for item in plan:
@@ -172,7 +184,7 @@ def main(argv=None):
     parser.add_argument("--quiet", action="store_true", help="copy and log only, show nothing")
     parser.add_argument("--no-sync", action="store_true", help="only show what is already in --local")
     args = parser.parse_args(argv)
-    job_log = args.job_log or (f"{os.path.dirname(os.path.dirname(args.remote.rstrip('/')))}/logs/rho-fft-hpc-{args.job}.out" if args.job else None)
+    job_log = args.job_log or (f"{os.path.dirname(os.path.dirname(args.remote.rstrip('/')))}/logs/rho-fft-hpc-{args.job}*.out" if args.job else None)
     check = subprocess.run(["ssh", "-O", "check", args.host], capture_output=True, text=True)
     if check.returncode != 0 and not args.no_sync:
         print(f"没有到 {args.host} 的主连接：请先在终端里运行 ssh {args.host} 登录，再运行本脚本。", file=sys.stderr)

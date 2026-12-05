@@ -29,6 +29,14 @@ CONFIGS = {
     "full_fomean": ("m7", "fo_mean", "完整方法，一阶按送来的人数平均"),
     "full_fomean_nozo": ("m7", "fo_mean,zo_zeroed", "完整方法，一阶按送来的人数平均、零阶不计入更新"),
     "zo_flood_nozo": ("m4", "zo_zeroed", "纯零阶泛洪，零阶不计入更新（只训分类头）"),
+    # 2026-12-05: the remaining comparisons of the brief that need no new network model, and one exploration.
+    "fo_only": ("m7", "fo_mean,fo_only", "修订后的方法，关掉全部零阶（推理芯片卫星只训分类头，语言任务里不参加）"),
+    "revised_noz": ("m7", "fo_mean,line,no_z", "修订后的方法，去掉推理芯片卫星"),
+    "per_node_brief": ("m5", "", "按节点混合（强星全一阶，其余全零阶；HDO 的做法）"),
+    "per_node": ("m5", "fo_mean,line", "按节点混合，用修订后的聚合和步长搜索"),
+    "static": ("m6", "fo_mean,line", "修订后的方法的静态版（分界固定为成像时的分界）"),
+    "static_nosearch": ("m6", "fo_mean,line,zo_zeroed", "静态版，不用测出的步长"),
+    "revised_ztop": ("m7", "fo_mean,line,ztop", "修订后的方法，推理芯片卫星反传最上面几层（改变硬件假设，探索）"),
 }
 
 # The method study of 2026-11-26 (Colab) and 2026-12-04 (Zenith, job 42521190): its run directories under
@@ -41,8 +49,8 @@ STUDY_1204 = (("t2-m2", "t2-backbone"), ("t2-m7-line", "t2-revised"), ("t2-m7-li
 
 # Wall minutes of a run of 24 simulated hours on one GPU by itself (Zenith MI355X, 2026-12-04, without the start-up;
 # HumAID from the A100 estimate of docs/reports/P-S4.md). Only the order of the queue and the projection depend on it.
-MINUTES_PER_DAY = {"t1": 45.0, "t2": 4.0}
-SLOWER = {"m4": 1.4}   # every participant forward-only: more forward passes per participation
+MINUTES_PER_DAY = {"t1": 16.0, "t2": 4.5}   # measured in hpc1 (2026-12-05), three runs sharing one MI355X
+SLOWER = {"zo_flood": 2.8, "per_node_brief": 2.8, "zo_flood_nozo": 2.0}   # most participants run forward passes along random directions
 
 
 @dataclass(frozen=True)
@@ -91,7 +99,11 @@ class Run:
         return ("trace", f"task:{self.task}", f"partition:{self.task}:{'zonly' if self.zonly else 'base'}:{self.seed}")
 
     def expected_minutes(self):
-        return MINUTES_PER_DAY[self.task] * self.hours / 24.0 * SLOWER.get(self.method, 1.0)
+        return MINUTES_PER_DAY[self.task] * self.hours / 24.0 * (SLOWER.get(self.config, 1.0) if self.task == "t1" else 1.0)
+
+    def group(self):
+        """What the run is apart from its seed (and label): runs that differ only in the seed form one group."""
+        return (self.task, self.config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
 @dataclass(frozen=True)
@@ -110,6 +122,16 @@ class Question:
 
 
 @dataclass(frozen=True)
+class Contrast:
+    """A paired comparison over seeds (brief v2, section 10.3): ``pairs`` are (seed, label asked about, label of the
+    run it is compared with). The report gives the paired differences, their mean and spread, and whether every one
+    is positive and the mean exceeds twice its standard error."""
+    text: str
+    pairs: tuple
+    held_out: bool = False
+
+
+@dataclass(frozen=True)
 class Session:
     name: str
     title: str
@@ -118,6 +140,7 @@ class Session:
     questions: tuple = ()
     notes: tuple = field(default=())   # sentences the report repeats under its title
     previous: tuple = ()               # ((directory of an earlier run under study/, label of the run repeating it), ...)
+    contrasts: tuple = ()              # paired comparisons over seeds (``Contrast``)
 
     def run(self, label):
         return next(run for run in self.runs if run.label == label)
@@ -192,38 +215,117 @@ def hpc1():
     return Session("hpc1", "选服务器步长、步长搜索的两个对照、分类头按类别平均", tuple(runs), tuple(tunings), questions, notes, STUDY_1204)
 
 
-MAIN = ("ideal", "backbone", "zo_flood", "revised", "revised_nosearch")
-SEEDS = (42, 43, 44)
-HEAD_ROWS_FOR_ALL = False   # set by the research lead's decision after hpc1 (docs/reports/P-S4.md, section 5, item 9)
+# --- hpc2: the server-step grid of every configuration (2026-12-05) -----------------------------------------------------
+# hpc1 showed nearly every configuration best at the top of the grid (30), so the grid goes to 100, and the selection
+# rule of section 10.2 is continued upwards in the same way for every configuration: the next larger step counts only
+# while the largest one evaluated so far is best (report.select).
+STEPS_WIDE = (1.0, 3.0, 10.0, 30.0, 100.0)
+GRID = ("ideal", "backbone", "backbone_mom90", "zo_flood", "full", "revised", "revised_nosearch", "revised_fixed90", "fo_only",
+        "revised_noz", "per_node_brief", "per_node", "static", "static_nosearch", "revised_ztop")
+ROBUST = ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_fixed90")   # two more seeds over the steps
+ROBUST_SEEDS = (43, 44)
 
 
-def hpc2(steps):
-    """Second HPC session: every main configuration with its selected server step (``steps``:
-    ``{(task, config): server_lr}`` from hpc1), three seeds, one simulated day, test split; and how the gap moves
-    when backbone satellites get scarcer. Raises ``KeyError`` naming a configuration that has no selected step."""
-    missing = [(task, config) for task in TUNED for config in MAIN if (task, config) not in steps]
-    if missing:
-        raise KeyError(f"no selected server step for {missing}: run hpc1 and read its report first")
-    runs = []
+def hpc2():
+    """The server step of every configuration on both tasks (12 simulated hours, seed 42, validation split, steps 1
+    to 100), the same on EuroSAT with the head rule, and two more seeds over all steps for the configurations whose
+    sensitivity to the step is the question (is the step-length search a way to need no step at all?)."""
+    runs, tunings = [], []
+
+    def grid(task, config, seed=42, head_rows=False):
+        labels = []
+        for step in STEPS_WIDE:
+            seed_part = None if seed == 42 else seed
+            runs.append(Run(run_label(task, config, head_rows=head_rows, server_lr=step, seed=seed_part, prefix="tune-"), task, config, seed=seed,
+                            hours=TUNE_HOURS, server_lr=step, head_rows=head_rows))
+            labels.append((step, runs[-1].label))
+        return tuple(labels)
+
     for task in ("t2", "t1"):
-        for config in MAIN:
-            for seed in SEEDS:
-                runs.append(Run(run_label(task, config, head_rows=HEAD_ROWS_FOR_ALL and task == "t2", seed=seed), task, config, seed=seed,
-                                server_lr=steps[task, config], eval_split="test", head_rows=HEAD_ROWS_FOR_ALL and task == "t2"))
-    scarce = []
-    for pi_b in (0.25, 0.1, 0.05):
-        for config in ("ideal", "backbone", "revised"):
-            scarce.append(Run(run_label("t2", config, pi_b=pi_b, seed=42), "t2", config, server_lr=steps["t2", config], eval_split="test", pi_b=pi_b))
-    runs += scarce
-    label = lambda task, config, seed=42, **switches: run_label(task, config, head_rows=HEAD_ROWS_FOR_ALL and task == "t2", seed=seed, **switches)  # noqa: E731
-    questions = tuple(
-        Question(f"{TASK_NAMES[task]}，种子 {seed}：修订后的方法对其余方法", tuple((label(task, "revised", seed), label(task, other, seed)) for other in MAIN if other != "revised"))
-        for task in ("t2", "t1") for seed in SEEDS) + (
-        Question("强星越少，修订后的方法相对只让强星训练的优势越大吗？（EuroSAT，种子 42）",
-                 tuple((run_label("t2", "revised", pi_b=pi_b, seed=42), run_label("t2", "backbone", pi_b=pi_b, seed=42)) for pi_b in (0.25, 0.1, 0.05))
-                 + ((label("t2", "revised"), label("t2", "backbone")),)),)
-    notes = ("各配置用 hpc1 选出的服务器步长；24 个仿真小时；在测试集上评估；三个种子。",)
-    return Session("hpc2", "主比较（三个种子、选定的步长）与强星变少", tuple(runs), (), questions, notes)
+        for config in GRID:
+            tunings.append(Tuning(task, config, grid(task, config)))
+    for config in GRID:
+        tunings.append(Tuning("t2", config + "+hr", grid("t2", config, head_rows=True)))
+    for config in ROBUST:
+        for seed in ROBUST_SEEDS:
+            grid("t2", config, seed=seed)
+    notes = ("全部是 12 个仿真小时、验证集；服务器步长 1、3、10、30、100。选步长的规则对每种配置相同：1、3、10 里取最高；最高的是当前最大的步长时，才把下一个更大的步长算进来。",
+             "“+hr”表示分类头按类别平均。另外六种配置在种子 43、44 上也跑了全部步长，用来看对步长的敏感程度。")
+    return Session("hpc2", "全部配置的服务器步长网格（1 到 100）", tuple(runs), tuple(tunings), (), notes)
 
 
-SESSIONS = {"hpc1": hpc1, "hpc2": hpc2}
+# --- hpc3: the main comparison with five seeds (2026-12-05) ----------------------------------------------------------------
+MAIN = ("ideal", "backbone", "zo_flood", "full", "revised", "revised_nosearch", "fo_only", "revised_noz", "per_node_brief",
+        "per_node", "static", "static_nosearch")
+SEEDS = (42, 43, 44, 45, 46)
+SCARCE = (0.25, 0.1, 0.05)
+SCARCE_CONFIGS = ("ideal", "backbone", "revised", "revised_nosearch", "per_node")
+HELD_CONFIGS = ("ideal", "backbone", "revised", "revised_nosearch", "revised_ztop")
+
+
+def hpc3(steps):
+    """Every configuration of the main comparison with its selected step (``steps``: ``{(task, config): server_lr}``,
+    from hpc2, ``config + "+hr"`` for the head rule), five seeds, one simulated day, test split; EuroSAT with and
+    without the head rule. Backbone satellites made scarcer (three seeds). The class held by forward-only satellites
+    alone, with and without the head rule, and with forward-only satellites that backpropagate the top blocks.
+    Raises ``KeyError`` naming a configuration that has no selected step."""
+    needed = [(task, config) for task in ("t2", "t1") for config in MAIN] + [("t2", config + "+hr") for config in MAIN + ("revised_ztop",)]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc2 and read its report first")
+    runs, contrasts = [], []
+
+    def day(task, config, seed, head_rows=False, zonly=False, pi_b=None):
+        step = steps[task, config + ("+hr" if head_rows else "")]
+        label = run_label(task, config, zonly=zonly, head_rows=head_rows, pi_b=pi_b, seed=seed)
+        runs.append(Run(label, task, config, seed=seed, server_lr=step, eval_split="test", zonly=zonly, head_rows=head_rows, pi_b=pi_b))
+        return label
+
+    labels = {}
+    for task in ("t2", "t1"):
+        for rows in ((False, True) if task == "t2" else (False,)):
+            for config in MAIN:
+                for seed in SEEDS:
+                    labels[task, config, rows, None, False, seed] = day(task, config, seed, head_rows=rows)
+    for pi_b in SCARCE:
+        for config in SCARCE_CONFIGS:
+            for seed in SEEDS[:3]:
+                labels["t2", config, False, pi_b, False, seed] = day("t2", config, seed, pi_b=pi_b)
+            labels["t1", config, False, pi_b, False, 42] = day("t1", config, 42, pi_b=pi_b)
+    for config in HELD_CONFIGS:
+        for rows in (False, True):
+            if config == "revised_ztop" and not rows:
+                continue
+            for seed in SEEDS[:3]:
+                labels["t2", config, rows, None, True, seed] = day("t2", config, seed, head_rows=rows, zonly=True)
+    for seed in SEEDS[:3]:
+        labels["t2", "revised_ztop", True, None, False, seed] = day("t2", "revised_ztop", seed, head_rows=True)
+
+    def contrast(text, task, a, b, rows=False, pi_b=None, zonly=False, seeds=SEEDS, held_out=False, rows_b=None):
+        pairs = tuple((seed, labels[task, a, rows, pi_b, zonly, seed], labels[task, b, rows if rows_b is None else rows_b, pi_b, zonly, seed])
+                      for seed in seeds if (task, a, rows, pi_b, zonly, seed) in labels
+                      and (task, b, rows if rows_b is None else rows_b, pi_b, zonly, seed) in labels)
+        contrasts.append(Contrast(text, pairs, held_out))
+
+    for task in ("t2", "t1"):
+        name = TASK_NAMES[task]
+        for rows in ((False, True) if task == "t2" else (False,)):
+            suffix = "，分类头按类别平均" if rows else ""
+            for ours in ("revised", "revised_nosearch"):
+                for other in ("backbone", "zo_flood", "per_node_brief", "per_node", "static", "static_nosearch", "full", "fo_only", "revised_noz", "ideal"):
+                    if other != ours:
+                        contrast(f"{name}{suffix}：{CONFIGS[ours][2]} 对 {CONFIGS[other][2]}", task, ours, other, rows)
+    for pi_b in SCARCE:
+        for ours in ("revised", "revised_nosearch", "per_node"):
+            contrast(f"EuroSAT，强星受邀概率 {pi_b:g}：{CONFIGS[ours][2]} 对 只让强星训练", "t2", ours, "backbone", pi_b=pi_b, seeds=SEEDS[:3])
+    for config in ("ideal", "backbone", "revised", "revised_nosearch"):
+        contrast(f"River 只在推理芯片卫星上：{CONFIGS[config][2]}，分类头按类别平均 对 不按", "t2", config, config, rows=True, zonly=True,
+                 seeds=SEEDS[:3], held_out=True, rows_b=False)
+    contrast("River 只在推理芯片卫星上（都按类别平均）：推理芯片卫星反传最上面几层 对 修订后的方法", "t2", "revised_ztop", "revised", rows=True, zonly=True,
+             seeds=SEEDS[:3], held_out=True)
+    notes = ("所有运行 24 个仿真小时、在测试集上评估；各配置用 hpc2 选出的服务器步长（分类头按类别平均的版本用它自己选出的步长）。",
+             "主比较五个种子（42 到 46），其余三个种子；配对判据按实现说明 §10.3：每个种子的配对差都为正，且平均差大于两倍标准误。")
+    return Session("hpc3", "主比较（五个种子）、强星变少、只在推理芯片卫星上的数据", tuple(runs), (), (), notes, (), tuple(contrasts))
+
+
+SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3}

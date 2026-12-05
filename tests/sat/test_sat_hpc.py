@@ -27,12 +27,14 @@ S, R, L, M = load("sessions"), load("report"), load("launch"), load("monitor")
 
 
 def fake_steps():
-    return {(task, config): 1.0 for task in S.TUNED for config in S.MAIN}
+    steps = {(task, config): 1.0 for task in ("t2", "t1") for config in S.GRID}
+    steps.update({("t2", config + "+hr"): 3.0 for config in S.GRID})
+    return steps
 
 
 # --- the session lists -----------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("session", [S.hpc1(), S.hpc2(fake_steps())], ids=["hpc1", "hpc2"])
+@pytest.mark.parametrize("session", [S.hpc1(), S.hpc2(), S.hpc3(fake_steps())], ids=["hpc1", "hpc2", "hpc3"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -41,9 +43,12 @@ def test_sessions_are_well_formed(session):
         assert (cfg.method, cfg.variant, cfg.server_lr) == (run.method, run.variant, run.server_lr)
         assert run.expected_minutes() > 0 and run.describe().startswith(S.TASK_NAMES[run.task])
     for tuning in session.tunings:
-        assert [step for step, _ in tuning.labels] == list(S.STEPS) and all(label in labels for _, label in tuning.labels)
+        assert [step for step, _ in tuning.labels] in (list(S.STEPS), list(S.STEPS_WIDE)) and all(label in labels for _, label in tuning.labels)
     for question in session.questions:
         assert question.pairs and all(a in labels and b in labels for a, b in question.pairs)
+    for item in session.contrasts:
+        assert item.pairs and all(a in labels and b in labels for _, a, b in item.pairs)
+        assert all(session.run(a).seed == seed == session.run(b).seed for seed, a, b in item.pairs)
     assert S.DEFAULT_PI == SatConfig().pi
 
 
@@ -57,7 +62,7 @@ def test_hpc1_asks_what_the_plan_says():
     assert {run.config for run in rest} >= {"revised_bprobe", "revised_fixed50", "revised_fixed90", "backbone_mom50", "backbone_mom90"}
     assert sum(run.zonly for run in rest) == 8 and sum(run.head_rows for run in rest) == 6
     with pytest.raises(KeyError):
-        S.hpc2({})
+        S.hpc3({})
 
 
 # --- the selection of the server step ---------------------------------------------------------------------------------
@@ -260,3 +265,55 @@ def test_staging_copies_trees_with_their_links(tmp_path):
     assert total == 100000 + 9 and (staged / "lib" / "pkg" / "big.so").read_bytes() == b"x" * 100000
     assert os.readlink(staged / "bin" / "python") == "/usr/bin/python3" and os.readlink(staged / "lib" / "alias") == "pkg"
     assert (staged / "empty").is_dir() and (staged / "lib" / "pkg" / "a.py").read_text() == "print(1)\n"
+
+
+def test_the_step_rule_goes_on_upwards_while_the_largest_step_is_best():
+    tuning = S.Tuning("t2", "backbone", tuple((step, f"s{step:g}") for step in S.STEPS_WIDE))
+
+    def pick(*scores):
+        results = {f"s{step:g}": {"status": "COMPLETED", "last3": score} for step, score in zip(S.STEPS_WIDE, scores)}
+        return R.select(tuning, results)[0]
+    assert pick(0.7, 0.8, 0.9, 0.95, 0.97) == 100.0
+    assert pick(0.7, 0.8, 0.9, 0.95, 0.94) == 30.0
+    assert pick(0.7, 0.8, 0.9, 0.85, 0.99) == 10.0    # 30 is not better than 10: 100 is never looked at
+    assert pick(0.7, 0.9, 0.8, 0.99, 0.99) == 3.0     # 10 is not best: neither 30 nor 100 count
+
+
+def test_paired_contrasts_and_seed_summaries(tmp_path):
+    runs = tuple(S.Run(f"{config}-s{seed}", "t2", config, seed=seed, eval_split="test") for config in ("revised", "backbone", "ideal") for seed in (42, 43, 44))
+    item = S.Contrast("revised vs backbone", tuple((seed, f"revised-s{seed}", f"backbone-s{seed}") for seed in (42, 43, 44)))
+    session = S.Session("test", "测试", runs, contrasts=(item,))
+    for seed, offset in ((42, 0.0), (43, 0.01), (44, 0.02)):
+        write_run(tmp_path, f"revised-s{seed}", [0.1, 0.6, 0.90 + offset])
+        write_run(tmp_path, f"backbone-s{seed}", [0.1, 0.5, 0.80 + offset / 2])
+        write_run(tmp_path, f"ideal-s{seed}", [0.1, 0.7, 0.95])
+    data = R.collect(session, tmp_path)
+    result = data["contrasts"][0]
+    assert result["n"] == 3 and result["holds"] and result["mean"] == pytest.approx(0.105) and not result["reversed"]
+    row = next(row for row in data["groups"] if row["config"] == "revised")
+    assert row["final"]["mean"] == pytest.approx(0.91) and row["target"] == pytest.approx(0.9025) and row["to_target"]["mean"] == pytest.approx(2.0)
+    assert row["not_reached"] == 1   # seed 42 ends at 0.90, below 95% of the ideal's 0.95
+    text = R.render(data)
+    assert "### 2.3 配对比较" in text and "成立" in text and "### 2.2 多个种子的汇总" in text
+
+
+def test_shard_records_are_merged(tmp_path):
+    for index, (label, end) in enumerate((("a", "2026-12-05T01:10:00+00:00"), ("b", None))):
+        (tmp_path / f"session.{index}of2.json").write_text(json.dumps({
+            "session": "x", "gpus": 8, "per_gpu": 3, "started_at": f"2026-12-05T01:0{index}:00+00:00", "finished_at": end, "wall_s": 600.0 if end else None,
+            "runs": {label: {"status": "COMPLETED"}}, "plan": [{"label": label}], "running": {}, "workers": {"0": {}}, "tails": {}}))
+    merged = R.launch_record(tmp_path)
+    assert merged["gpus"] == 16 and merged["started_at"].startswith("2026-12-05T01:00") and merged["finished_at"] is None
+    assert set(merged["runs"]) == {"a", "b"} and len(merged["plan"]) == 2 and len(merged["workers"]) == 2
+
+
+def test_shards_split_the_runs_by_expected_work():
+    runs = list(S.hpc2().runs)
+    parts = [L.shard_runs(runs, index, 3) for index in range(3)]
+    assert sorted(run.label for part in parts for run in part) == sorted(run.label for run in runs)   # every run in exactly one shard
+    loads = [sum(run.expected_minutes() for run in part) for part in parts]
+    assert max(loads) - min(loads) <= max(run.expected_minutes() for run in runs)
+    assert [run.label for run in L.shard_runs(runs, 1, 3)] == [run.label for run in parts[1]]       # the same split every time
+    assert L.parse_shard("2/3") == (2, 3) and L.parse_shard(None) is None
+    with pytest.raises(SystemExit):
+        L.parse_shard("3/3")

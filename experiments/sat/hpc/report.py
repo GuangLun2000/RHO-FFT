@@ -73,6 +73,7 @@ def read_run(root, run, ended=True):
     if evals:
         accuracy = [row["accuracy"] for row in evals]
         last = evals[-1]
+        result.update(curve=[(row["sim_hours"], row["accuracy"]) for row in evals], auc=mean(accuracy[1:]) if len(accuracy) > 1 else None)
         result.update(final=accuracy[-1], last3=mean(accuracy[-3:]) if len(accuracy) >= 3 else None, hours=last["sim_hours"],
                       macro_f1=last.get("macro_f1"), held_out=last.get("held_out_accuracy"),
                       reach={target: next((row["sim_hours"] for row in evals if row["accuracy"] >= target), None) for target in TARGETS})
@@ -96,26 +97,38 @@ def read_run(root, run, ended=True):
 
 
 def select(tuning, results):
-    """``(selected step or None, {step: score}, note)`` by the rule of section 10.2 (see the module docstring)."""
+    """``(selected step or None, {step: score}, note)`` by the rule of section 10.2, continued upwards: the highest
+    score among 1, 3 and 10; while the best is the largest step counted so far and a larger step of the grid has a
+    completed run, that step is counted too (10 -> 30 is the brief's rule; 30 -> 100 the same rule one step on).
+    A run that did not complete takes no part; a tie goes to the smaller step."""
     scores = {step: (results[label]["last3"] if results[label]["status"] == "COMPLETED" else None) for step, label in tuning.labels}
-    base = {step: score for step, score in scores.items() if step in (1.0, 3.0, 10.0) and score is not None}
-    if not base:
+    grid = sorted(scores)
+    counted = {step: score for step, score in scores.items() if step in (1.0, 3.0, 10.0) and score is not None}
+    if not counted:
         return None, scores, "1、3、10 都没有完成的运行"
-    best = max(sorted(base), key=lambda step: base[step])   # max keeps the first of equal scores: the smaller step
-    note = ""
-    if best == 10.0:
-        if scores.get(30.0) is None:
-            note = "最好的是 10，30 没有完成的运行"
-        elif scores[30.0] > base[10.0]:
-            best, note = 30.0, "最好的是 10，再看 30：30 更好"
+    best, notes = max(sorted(counted), key=lambda step: counted[step]), []   # max keeps the first of equal scores
+    while best == max(counted):
+        larger = [step for step in grid if step > best]
+        if not larger:
+            break
+        following = larger[0]
+        if scores.get(following) is None:
+            notes.append(f"最好的是 {best:g}，{following:g} 没有完成的运行")
+            break
+        counted[following] = scores[following]
+        if scores[following] > counted[best]:
+            notes.append(f"最好的是 {best:g}，再看 {following:g}：{following:g} 更好")
+            best = following
         else:
-            note = "最好的是 10，再看 30：30 不更好"
-    return best, scores, note
+            notes.append(f"最好的是 {best:g}，再看 {following:g}：{following:g} 不更好")
+            break
+    return best, scores, "；".join(notes)
 
 
-def steps_from(root):
-    """The selected server step of every tuned configuration of hpc1 whose runs are under ``root``."""
-    session = S.hpc1()
+def steps_from(root, session=None):
+    """The selected server step of every tuned configuration of a session (hpc1 by default) whose runs are under
+    ``root``: ``{(task, config): step}``; a configuration tuned with the head rule is ``config + "+hr"``."""
+    session = session or S.hpc1()
     results = {run.label: read_run(root, run) for run in session.runs}
     return {(tuning.task, tuning.config): step for tuning in session.tunings
             for step in [select(tuning, results)[0]] if step is not None}
@@ -138,9 +151,97 @@ def previous_runs(session, root, previous_root):
     return rows
 
 
+def launch_record(root):
+    """The launch record of a session: ``session.json``, or the records of its shards (``session.<i>of<n>.json``)
+    merged: the union of their runs, the GPUs of all shards, the earliest start and, once every shard has
+    ended, the latest end."""
+    records = [read_json(path) for path in sorted(Path(root).glob("session*.json"))]
+    records = [record for record in records if record]
+    if len(records) <= 1:
+        return records[0] if records else {}
+    merged = {key: records[0].get(key) for key in ("session", "title", "commit", "per_gpu", "device", "environment")}
+    merged["gpus"] = sum(record.get("gpus") or 0 for record in records)
+    merged["shards"] = len(records)
+    for key in ("runs", "running", "tails", "workers"):
+        merged[key] = {}
+        for index, record in enumerate(records):
+            for name, value in (record.get(key) or {}).items():
+                merged[key][name if key != "workers" else f"{index}:{name}"] = value
+    merged["reused"] = [label for record in records for label in record.get("reused") or []]
+    merged["plan"] = [item for record in records for item in record.get("plan") or []]
+    starts = [record["started_at"] for record in records if record.get("started_at")]
+    merged["started_at"] = min(starts) if starts else None
+    ends = [record.get("finished_at") for record in records]
+    merged["finished_at"] = max(ends) if all(ends) else None
+    walls = [record.get("wall_s") for record in records if record.get("wall_s")]
+    merged["wall_s"] = max(walls) if walls and all(ends) else None
+    merged["gpu_hours"] = sum((record.get("wall_s") or 0) / 3600 * (record.get("gpus") or 0) for record in records)
+    return merged
+
+
+def group_key(run):
+    return run.group()
+
+
+def summarise(session, results):
+    """Per group of runs that differ only in the seed: mean and spread of the end accuracy, of the mean of the last
+    three evaluations, of macro-F1, of the accuracy averaged over the day (an area under the curve), of the
+    held-out class, and the hours to 95% of the ideal centralised run's mean end accuracy in the same setting."""
+    groups = {}
+    for run in session.runs:
+        groups.setdefault(group_key(run), []).append(run)
+    ideal = {}
+    for key, runs in groups.items():
+        task, config, zonly, head_rows, pi_b, _, hours_, split = key
+        if config == "ideal":
+            finals = [results[run.label].get("final") for run in runs if usable(results[run.label])]
+            if finals:
+                ideal[task, zonly, head_rows, pi_b, hours_, split] = statistics.mean(finals)
+    rows = []
+    for key, runs in groups.items():
+        task, config, zonly, head_rows, pi_b, step, hours_, split = key
+        done = [results[run.label] for run in runs if usable(results[run.label])]
+        target = ideal.get((task, zonly, head_rows, pi_b, hours_, split))
+        target = None if target is None else 0.95 * target
+        reached = [next((point[0] for point in result.get("curve", []) if point[1] >= target), None) for result in done] if target else []
+
+        def stats(values):
+            values = [value for value in values if value is not None]
+            if not values:
+                return None
+            return {"mean": statistics.mean(values), "sd": statistics.stdev(values) if len(values) > 1 else 0.0, "n": len(values)}
+        rows.append({"key": list(key), "task": task, "config": config, "zonly": zonly, "head_rows": head_rows, "pi_b": pi_b, "step": step,
+                     "hours": hours_, "split": split, "seeds": len(runs), "done": len(done),
+                     "final": stats([result.get("final") for result in done]), "last3": stats([result.get("last3") for result in done]),
+                     "macro_f1": stats([result.get("macro_f1") for result in done]), "auc": stats([result.get("auc") for result in done]),
+                     "held_out": stats([result.get("held_out") for result in done]),
+                     "target": target, "to_target": stats(reached), "not_reached": sum(value is None for value in reached)})
+    return rows
+
+
+def contrast(item, results, metric="final"):
+    """Paired differences over seeds (brief v2, section 10.3) of ``metric``, and of the held-out class if asked."""
+    diffs, held = [], []
+    for seed, a, b in item.pairs:
+        ra, rb = results.get(a), results.get(b)
+        if usable(ra) and usable(rb) and ra.get(metric) is not None and rb.get(metric) is not None:
+            diffs.append((seed, ra[metric] - rb[metric], ra[metric], rb[metric]))
+            if item.held_out and ra.get("held_out") is not None and rb.get("held_out") is not None:
+                held.append(ra["held_out"] - rb["held_out"])
+    values = [diff for _, diff, _, _ in diffs]
+    mean_ = statistics.mean(values) if values else None
+    sd = statistics.stdev(values) if len(values) > 1 else None
+    se = sd / len(values) ** 0.5 if sd is not None else None
+    holds = bool(values) and all(value > 0 for value in values) and se is not None and mean_ > 2 * se
+    against = bool(values) and all(value < 0 for value in values) and se is not None and -mean_ > 2 * se
+    return {"text": item.text, "n": len(values), "planned": len(item.pairs), "mean": mean_, "sd": sd, "se": se, "holds": holds, "reversed": against,
+            "a_mean": statistics.mean(a for _, _, a, _ in diffs) if diffs else None, "b_mean": statistics.mean(b for _, _, _, b in diffs) if diffs else None,
+            "held_mean": statistics.mean(held) if held else None, "diffs": diffs}
+
+
 def collect(session, root, previous_root=None):
     root = Path(root)
-    launch = read_json(root / "session.json") or {}
+    launch = launch_record(root)
     ended = bool(launch.get("finished_at")) or not launch
     results = {run.label: read_run(root, run, ended) for run in session.runs}
     tunings = []
@@ -153,7 +254,16 @@ def collect(session, root, previous_root=None):
     return {"session": session.name, "title": session.title, "notes": list(session.notes), "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "launch": launch, "runs": results, "order": [run.label for run in session.runs],
             "tunings": tunings, "questions": questions,
+            "groups": summarise(session, results) if any(len(runs) > 1 for runs in _by_group(session).values()) or session.contrasts else [],
+            "contrasts": [contrast(item, results) for item in session.contrasts],
             "previous": previous_runs(session, root, previous_root) if previous_root and session.previous else [], "previous_root": str(previous_root) if previous_root else None}
+
+
+def _by_group(session):
+    groups = {}
+    for run in session.runs:
+        groups.setdefault(group_key(run), []).append(run)
+    return groups
 
 
 # --- rendering -------------------------------------------------------------------------------------------------------
@@ -164,6 +274,12 @@ def pct(value, digits=1):
 
 def hours(value):
     return "没有" if value is None else f"{value:g}"
+
+
+def config_name(key):
+    """A configuration in plain words; ``+hr`` marks the head rule."""
+    base, _, rule = key.partition("+")
+    return S.CONFIGS[base][2] + ("，分类头按类别平均" if rule == "hr" else "")
 
 
 def short(label, runs):
@@ -220,23 +336,35 @@ def render(data):
         lines.append("")
     lines += ["## 1 结论", ""]
     for task in ("t2", "t1"):
-        chosen = [item for item in data["tunings"] if item["task"] == task and item["selected"] is not None]
-        if not chosen:
-            continue
-        chosen.sort(key=lambda item: -item["scores"][item["selected"]])
-        parts = [f"{S.CONFIGS[item['config']][2]} {pct(item['scores'][item['selected']])}%（步长 {item['selected']:g}）" for item in chosen]
-        lines.append(f"- **{S.TASK_NAMES[task]}，各配置在选定的服务器步长下**（12 个仿真小时，最后三次评估平均，从高到低）：" + "；".join(parts) + "。")
+        for rule in ("", "+hr"):
+            chosen = [item for item in data["tunings"] if item["task"] == task and item["selected"] is not None and item["config"].endswith(rule)
+                      and (rule or "+hr" not in item["config"])]
+            if not chosen:
+                continue
+            chosen.sort(key=lambda item: -item["scores"][item["selected"]])
+            parts = [f"{config_name(item['config'])} {pct(item['scores'][item['selected']])}%（步长 {item['selected']:g}）" for item in chosen]
+            lines.append(f"- **{S.TASK_NAMES[task]}{'，分类头按类别平均' if rule else ''}，各配置在选定的服务器步长下**（12 个仿真小时，最后三次评估平均，从高到低）："
+                         + "；".join(parts) + "。")
+    held = [item for item in data.get("contrasts", []) if item["n"]]
+    if held:
+        lines.append(f"- **配对比较（实现说明 §10.3：每个种子的配对差都为正，且平均差大于两倍标准误）**：{len(held)} 组里 "
+                     f"{sum(item['holds'] for item in held)} 组成立，{sum(item['reversed'] for item in held)} 组反过来成立，其余无法判断（见第 2.3 节）。")
     for question in data["questions"]:
         lines.append(f"- **{question['text']}**")
         lines += [f"  - {pair_line(pair['a'], pair['b'], runs, question['held_out'])}" for pair in question["pairs"]]
-    lines += ["", "单种子的差别只说明这一次运行；结论要等三个种子。", ""]
+    if not held:
+        lines += ["", "单种子的差别只说明这一次运行；结论要等三个种子。"]
+    lines.append("")
 
     if data["tunings"]:
-        lines += ["## 2 选服务器步长", "", "最后三次评估的平均验证准确率（%），12 个仿真小时。规则：1、3、10 里取最高；最好的是 10 时再看 30；没有完成的运行不参加；相同时取小的。", ""]
-        lines += ["| 任务 | 配置 | 1 | 3 | 10 | 30 | 选定 | 说明 |", "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+        steps = sorted({step for item in data["tunings"] for step in item["labels"]})
+        lines += ["## 2 选服务器步长", "",
+                  "最后三次评估的平均验证准确率（%），12 个仿真小时，种子 42。规则：1、3、10 里取最高；最高的是当前最大的步长时，才把网格里下一个更大的步长算进来"
+                  "（10 到 30 是实现说明的规则，30 到 100 是同一条规则往上延伸）；没有完成的运行不参加；相同时取小的。", ""]
+        lines += ["| 任务 | 配置 | " + " | ".join(f"{step:g}" for step in steps) + " | 选定 | 说明 |", "| --- | --- | " + " | ".join("---" for _ in steps) + " | --- | --- |"]
         for item in data["tunings"]:
             cells = []
-            for step in S.STEPS:
+            for step in steps:
                 label = item["labels"].get(step)
                 result = runs.get(label) if label else None
                 if result is None:
@@ -246,7 +374,51 @@ def render(data):
                 else:
                     cells.append(pct(item["scores"][step]))
             chosen = "无" if item["selected"] is None else f"{item['selected']:g}"
-            lines.append(f"| {S.TASK_NAMES[item['task']]} | {S.CONFIGS[item['config']][2]} | " + " | ".join(cells) + f" | {chosen} | {item['note']} |")
+            lines.append(f"| {S.TASK_NAMES[item['task']]} | {config_name(item['config'])} | " + " | ".join(cells) + f" | {chosen} | {item['note']} |")
+        lines.append("")
+
+    sensitive = [row for row in data.get("groups", []) if row["seeds"] > 1 and row["hours"] == 12.0]
+    if sensitive:
+        by_config = {}
+        for row in sensitive:
+            by_config.setdefault((row["task"], row["config"], row["head_rows"]), {})[row["step"]] = row
+        steps = sorted({row["step"] for row in sensitive})
+        lines += ["### 2.1 对步长的敏感程度（多个种子）", "", "各步长下最后三次评估的平均（%），种子之间的均值 ± 标准差；“跨度”是各步长均值的最大减最小：越小，越不需要调步长。", "",
+                  "| 任务 | 配置 | " + " | ".join(f"{step:g}" for step in steps) + " | 跨度 |", "| --- | --- | " + " | ".join("---" for _ in steps) + " | --- |"]
+        for (task, config, rows_), cells in sorted(by_config.items(), key=lambda item: (item[0][0], item[0][1])):
+            means = [cells[step]["last3"]["mean"] for step in steps if step in cells and cells[step]["last3"]]
+            shown = [f"{pct(cells[step]['last3']['mean'])} ± {100 * cells[step]['last3']['sd']:.1f}" if step in cells and cells[step]["last3"] else "" for step in steps]
+            lines.append(f"| {S.TASK_NAMES[task]} | {config_name(config + ('+hr' if rows_ else ''))} | " + " | ".join(shown)
+                         + f" | {100 * (max(means) - min(means)):.1f} |" if means else "")
+        lines.append("")
+
+    days = [row for row in data.get("groups", []) if row["hours"] == 24.0]
+    if days:
+        lines += ["### 2.2 多个种子的汇总（一个仿真日）", "",
+                  "结束时的准确率、宏平均 F1、全天平均准确率（相当于曲线下面积）：种子之间的均值 ± 标准差（%）。“达标”是首次达到同一设置下理想中心化平均结束精度 95% 的仿真小时（均值；括号里是没达到的种子数）。", "",
+                  "| 任务 | 配置 | 数据与设置 | 步长 | 种子 | 结束时 | 宏平均 F1 | 全天平均 | 达标（小时） | River |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for row in sorted(days, key=lambda row: (row["task"], row["zonly"], row["pi_b"] or 1, row["head_rows"], -(row["final"] or {}).get("mean", 0))):
+            setting = "、".join(part for part in (("River 只在推理芯片卫星上" if row["zonly"] else ""), ("分类头按类别平均" if row["head_rows"] else ""),
+                                                   (f"强星受邀概率 {row['pi_b']:g}" if row["pi_b"] is not None else "")) if part) or "常规"
+            fmt = lambda stat: "" if not stat else f"{100 * stat['mean']:.1f} ± {100 * stat['sd']:.1f}"   # noqa: E731
+            target = "" if not row["to_target"] and not row["not_reached"] else (
+                (f"{row['to_target']['mean']:.1f}" if row["to_target"] else "—") + (f"（{row['not_reached']}）" if row["not_reached"] else ""))
+            lines.append(f"| {S.TASK_NAMES[row['task']]} | {config_name(row['config'])} | {setting} | {row['step']:g} | {row['done']}/{row['seeds']} | "
+                         f"{fmt(row['final'])} | {fmt(row['macro_f1'])} | {fmt(row['auc'])} | {target} | {fmt(row['held_out'])} |")
+        lines.append("")
+
+    if data.get("contrasts"):
+        lines += ["### 2.3 配对比较（种子之间）", "", "结束时准确率的配对差（个点）：均值、标准误、每个种子的差；“成立”按实现说明 §10.3。", "",
+                  "| 比较 | 种子 | 前者 | 后者 | 平均差 | 标准误 | 判定 | 各种子的差 |", "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for item in data["contrasts"]:
+            if not item["n"]:
+                lines.append(f"| {item['text']} | 0/{item['planned']} | | | | | 未运行 | |")
+                continue
+            verdict = "成立" if item["holds"] else ("反过来成立" if item["reversed"] else "无法判断")
+            each = "、".join(f"{100 * diff:+.1f}" for _, diff, _, _ in item["diffs"])
+            se = "" if item["se"] is None else f"{100 * item['se']:.2f}"
+            extra = "" if item["held_mean"] is None else f"；River 平均差 {100 * item['held_mean']:+.1f}"
+            lines.append(f"| {item['text']} | {item['n']}/{item['planned']} | {pct(item['a_mean'])} | {pct(item['b_mean'])} | {100 * item['mean']:+.2f} | {se} | {verdict} | {each}{extra} |")
         lines.append("")
 
     lines += ["## 3 每次运行", "", "准确率都是验证集或测试集上的（见运行描述），%；“最差的类别”是结束时准确率最低的类。", ""]
@@ -290,10 +462,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--session", required=True, choices=sorted(S.SESSIONS))
     parser.add_argument("--root", required=True, type=Path)
-    parser.add_argument("--tuned-from", type=Path, help="root of the hpc1 session (hpc2 takes its server steps from it)")
+    parser.add_argument("--tuned-from", type=Path, help="root of the hpc2 session (hpc3 takes its server steps from it)")
     parser.add_argument("--previous-root", type=Path, help="root of the earlier session the runs of Session.previous repeat")
     args = parser.parse_args(argv)
-    session = S.hpc2(steps_from(args.tuned_from)) if args.session == "hpc2" else S.SESSIONS[args.session]()
+    session = S.hpc3(steps_from(args.tuned_from, S.hpc2())) if args.session == "hpc3" else S.SESSIONS[args.session]()
     data = collect(session, args.root, args.previous_root)
     text = render(data)
     (args.root / "report.md").write_text(text + "\n", encoding="utf-8")

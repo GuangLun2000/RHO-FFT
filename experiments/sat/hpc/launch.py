@@ -74,10 +74,10 @@ def minutes(seconds):
 
 
 def build_session(name, tuned_from=None):
-    if name == "hpc2":
+    if name == "hpc3":
         if tuned_from is None:
-            raise SystemExit("hpc2 takes its server steps from hpc1: give --tuned-from <root of the hpc1 session>")
-        return S.hpc2(R.steps_from(tuned_from))
+            raise SystemExit("hpc3 takes its server steps from hpc2: give --tuned-from <root of the hpc2 session>")
+        return S.hpc3(R.steps_from(tuned_from, S.hpc2()))
     return S.SESSIONS[name]()
 
 
@@ -169,6 +169,28 @@ def plan(session, gpus, per_gpu):
         f"about {wall:.0f} minutes, {wall / 60 * gpus:.1f} GPU-hours (an estimate: {CONTENTION:g}x slower next to other runs)")
 
 
+def shard_runs(runs, index, count):
+    """The runs of shard ``index`` of ``count``: the longest first, each to the shard with the least expected work so
+    far (ties to the lower index). Deterministic, so every shard computes the same split on its own."""
+    loads, chosen = [0.0] * count, []
+    for run in sorted(runs, key=lambda run: (-run.expected_minutes(), run.label)):
+        target = min(range(count), key=lambda shard: (loads[shard], shard))
+        loads[target] += run.expected_minutes()
+        if target == index:
+            chosen.append(run)
+    return [run for run in runs if run in chosen]
+
+
+def parse_shard(text):
+    if not text:
+        return None
+    index, _, count = text.partition("/")
+    index, count = int(index), int(count)
+    if not 0 <= index < count:
+        raise SystemExit(f"--shard {text}: the index must lie in 0..{count - 1}")
+    return index, count
+
+
 def launch(args, session):
     root = args.root.resolve()
     for name in ("runs", "logs"):
@@ -177,6 +199,9 @@ def launch(args, session):
     unknown = sorted(set(args.only or ()) - {run.label for run in session.runs})
     if unknown:
         raise SystemExit(f"not runs of {session.name}: {', '.join(unknown)}")
+    shard = parse_shard(getattr(args, "shard", None))
+    if shard:
+        runs = shard_runs(runs, *shard)
     device = "cpu" if args.tiny else args.device
     if args.tiny:
         sys.path.insert(0, str(REPO))
@@ -218,8 +243,11 @@ def launch(args, session):
     say(f"session {session.name}: {len(todo)} runs to do, {len(record['reused'])} reused, {len(record['stale'])} interrupted earlier (kept in _stale/); "
         f"{gpus} GPU(s) x {args.per_gpu} workers on {device}; root {root}")
 
+    record_name = f"session.{shard[0]}of{shard[1]}.json" if shard else "session.json"
+    record["shard"] = list(shard) if shard else None
+
     def save():
-        (root / "session.json").write_text(json.dumps(record, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        (root / record_name).write_text(json.dumps(record, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
     started = time.perf_counter()
 
@@ -371,8 +399,9 @@ def main(argv=None):
     parser.add_argument("--per-gpu", type=int, default=3, help="worker processes per GPU: runs that share one GPU at a time")
     parser.add_argument("--threads", type=int, default=4, help="CPU threads of one worker")
     parser.add_argument("--only", type=lambda text: [part for part in text.split(",") if part], help="comma-separated run labels")
+    parser.add_argument("--shard", help="i/n: run only shard i of n of the session (one node each; the shards split the runs by expected work)")
     parser.add_argument("--tiny", action="store_true", help="CPU dry run on the synthetic assets of ho_fl.sat.testing")
-    parser.add_argument("--tuned-from", type=Path, help="root of the hpc1 session (hpc2 takes its server steps from it)")
+    parser.add_argument("--tuned-from", type=Path, help="root of the hpc2 session (hpc3 takes its server steps from it)")
     parser.add_argument("--previous-root", type=Path, help="root of the earlier session whose runs this one repeats (the report compares them)")
     args = parser.parse_args(argv)
     session = build_session(args.session, args.tuned_from)
