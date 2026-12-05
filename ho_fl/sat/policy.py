@@ -55,7 +55,7 @@ class Decision:
     energy_tx_est_j: float = 0.0  # what the satellite expects to spend sending its own update and report
 
 
-def decide(r, view, budget, timeline, batteries, method, cfg, backend, roles):
+def decide(r, view, budget, timeline, batteries, method, cfg, backend, roles, offline=frozenset()):
     """``{sid: Decision}`` for every satellite, from the state in the first slot of round ``r``.
 
     ``cfg`` is the ``SatConfig`` of the run, ``timeline`` the deadline of the round (``network.timeline``).
@@ -74,7 +74,7 @@ def decide(r, view, budget, timeline, batteries, method, cfg, backend, roles):
         sunlit = bool(view.sunlit[sid])
         chance = min(1.0, cfg.pi[kind] * scale) if scale != 1.0 else cfg.pi[kind]
         decision = Decision(sid=sid, kind=kind, lottery=draw, invited=draw < chance and kind not in method.exclude
-                            and (reachable is None or roles.plane(sid) in reachable),
+                            and (reachable is None or roles.plane(sid) in reachable) and sid not in offline,
                             sunlit=sunlit, imaging=kind == "H" and sunlit and bool(view.land[sid]))
         decisions[sid] = decision
         if not decision.invited:

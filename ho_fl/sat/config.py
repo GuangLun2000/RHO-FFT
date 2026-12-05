@@ -149,7 +149,7 @@ class SatConfig:
     laser_gbps: float = 10.0
     gs_sites: list = field(default_factory=lambda: ["cambridge"])
     eval_every: int = 6               # rounds between evaluations: one simulated hour
-    faults: str = ""                  # JSON file with the fault specification of E3
+    faults: str = ""                  # fault of E3, e.g. "root:3", "laser:0.3", "flood:0.1", "bitflip:0.01" (ho_fl.sat.protect)
     protect: bool = True
     output: str = "outputs/sat/run"
     # Where things come from and where they run.
@@ -242,7 +242,10 @@ class SatConfig:
         if self.eval_split not in {"test", "validation"}:
             raise ValueError("eval_split is test or validation")
         if self.faults:
-            raise ValueError("Fault injection belongs to milestone P-S4 and is not implemented yet")
+            from .protect import parse_faults
+            parse_faults(self.faults)   # raises ValueError for a form it does not know
+            if resolve_method(self.method, self.variants).exchange != "orbit":
+                raise ValueError("Faults are defined for the dual channel (methods with an in-orbit exchange)")
         return self
 
     def train_config(self, k=1, verbalizers=()):

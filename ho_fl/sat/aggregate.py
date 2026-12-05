@@ -166,10 +166,16 @@ def sum_terms(state, terms):
 
 
 def round_updates(groups, reports, delivery, cfg):
-    """``{group: Update}`` for the round and, per group, the terms it was built from."""
+    """``{group: Update}`` for the round and, per group, the terms it was built from. ``delivery`` is one
+    ``Delivery`` for every group, or ``{group: Delivery or None}`` when faults give replicas different information
+    (``None``: the group receives nothing this round)."""
     updates, terms = {}, {}
     for group in groups.ids:
-        terms[group] = round_terms(groups.state(group), reports, delivery, cfg)
+        received = delivery.get(group) if isinstance(delivery, dict) else delivery
+        if received is None:
+            updates[group], terms[group] = None, []
+            continue
+        terms[group] = round_terms(groups.state(group), reports, received, cfg)
         updates[group] = sum_terms(groups.state(group), terms[group])
     return updates, terms
 
@@ -307,7 +313,12 @@ def advance(groups, reports, delivery, cfg, method, server_lr, probes=None, seen
     (``weigh_terms``).
     """
     terms, found = {}, None
+    deliveries = delivery
     for group in groups.ids:
+        delivery = deliveries.get(group) if isinstance(deliveries, dict) else deliveries
+        if delivery is None:   # faults: this group receives nothing this round
+            terms[group] = []
+            continue
         state = groups.state(group)
         terms[group] = round_terms(state, reports, delivery, cfg, replay=bool(method.zo_weight) and not method.zo_search)
         update = weigh_terms(state, terms[group], method, seen)

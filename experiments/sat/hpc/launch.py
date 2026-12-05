@@ -78,6 +78,12 @@ def build_session(name, tuned_from=None):
         if tuned_from is None:
             raise SystemExit("hpc3 takes its server steps from hpc2: give --tuned-from <root of the hpc2 session>")
         return S.hpc3(R.steps_from(tuned_from, S.hpc2()))
+    if name == "hpc5":
+        if tuned_from is None:
+            raise SystemExit("hpc5 takes its server steps from hpc2 and hpc4: give --tuned-from <hpc2 root>+<hpc4 root>")
+        roots = str(tuned_from).split("+")
+        steps = {**R.steps_from(roots[0], S.hpc2()), **R.steps_from(roots[1], S.hpc4())}
+        return S.hpc5(steps)
     return S.SESSIONS[name]()
 
 
@@ -401,7 +407,7 @@ def main(argv=None):
     parser.add_argument("--only", type=lambda text: [part for part in text.split(",") if part], help="comma-separated run labels")
     parser.add_argument("--shard", help="i/n: run only shard i of n of the session (one node each; the shards split the runs by expected work)")
     parser.add_argument("--tiny", action="store_true", help="CPU dry run on the synthetic assets of ho_fl.sat.testing")
-    parser.add_argument("--tuned-from", type=Path, help="root of the hpc2 session (hpc3 takes its server steps from it)")
+    parser.add_argument("--tuned-from", type=Path, help="hpc3: root of the hpc2 session; hpc5: <hpc2 root>+<hpc4 root>")
     parser.add_argument("--previous-root", type=Path, help="root of the earlier session whose runs this one repeats (the report compares them)")
     args = parser.parse_args(argv)
     session = build_session(args.session, args.tuned_from)

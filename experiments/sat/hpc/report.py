@@ -279,7 +279,9 @@ def hours(value):
 def config_name(key):
     """A configuration in plain words; ``+hr`` marks the head rule, ``+3gs`` three ground stations."""
     base, *rules = key.split("+")
-    return S.CONFIGS[base][2] + ("，分类头按类别平均" if "hr" in rules else "") + ("，3 个地面站" if "3gs" in rules else "")
+    faults = [rule for rule in rules if rule not in ("hr", "3gs")]
+    return (S.CONFIGS[base][2] + ("，分类头按类别平均" if "hr" in rules else "") + ("，3 个地面站" if "3gs" in rules else "")
+            + "".join(f"，故障 {rule.rstrip('!')}{'（无保护）' if rule.endswith('!') else '（有保护）'}" for rule in faults))
 
 
 def short(label, runs):
@@ -465,7 +467,13 @@ def main(argv=None):
     parser.add_argument("--tuned-from", type=Path, help="root of the hpc2 session (hpc3 takes its server steps from it)")
     parser.add_argument("--previous-root", type=Path, help="root of the earlier session the runs of Session.previous repeat")
     args = parser.parse_args(argv)
-    session = S.hpc3(steps_from(args.tuned_from, S.hpc2())) if args.session == "hpc3" else S.SESSIONS[args.session]()
+    if args.session == "hpc3":
+        session = S.hpc3(steps_from(args.tuned_from, S.hpc2()))
+    elif args.session == "hpc5":
+        first, second = str(args.tuned_from).split("+")
+        session = S.hpc5({**steps_from(first, S.hpc2()), **steps_from(second, S.hpc4())})
+    else:
+        session = S.SESSIONS[args.session]()
     data = collect(session, args.root, args.previous_root)
     text = render(data)
     (args.root / "report.md").write_text(text + "\n", encoding="utf-8")

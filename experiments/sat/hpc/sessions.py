@@ -71,6 +71,8 @@ class Run:
     head_rows: bool = False      # the rows of the head averaged over the participants that saw the class
     pi_b: float = None           # invitation probability of the backbone satellites; None keeps 0.5
     gs3: bool = False            # ground server with three stations instead of one (brief: m1_3gs)
+    faults: str = ""             # a fault of experiment E3 (ho_fl.sat.protect), e.g. "root:3"
+    protect: bool = True         # the protection measures of C3 (only meaningful with a fault)
 
     @property
     def method(self):
@@ -89,6 +91,8 @@ class Run:
             values["pi"] = {**DEFAULT_PI, "B": self.pi_b}
         if self.gs3:
             values["gs_sites"] = list(GROUND_THREE)
+        if self.faults:
+            values["faults"], values["protect"] = self.faults, self.protect
         return values
 
     def describe(self):
@@ -101,6 +105,8 @@ class Run:
             extra.insert(0, f"强星受邀概率 {self.pi_b:g}")
         if self.gs3:
             extra.insert(0, "3 个地面站")
+        if self.faults:
+            extra.insert(0, f"故障 {self.faults}，{'有' if self.protect else '无'}保护")
         return f"{data} · {CONFIGS[self.config][2]} · " + "，".join(extra)
 
     def resources(self):
@@ -114,7 +120,8 @@ class Run:
 
     def group(self):
         """What the run is apart from its seed (and label): runs that differ only in the seed form one group."""
-        return (self.task, self.config + ("+3gs" if self.gs3 else ""), self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
+        config = self.config + ("+3gs" if self.gs3 else "") + (f"+{self.faults}{'' if self.protect else '!'}" if self.faults else "")
+        return (self.task, config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
 @dataclass(frozen=True)
@@ -373,4 +380,61 @@ def hpc4():
     return Session("hpc4", "地面服务器版、只和相邻轨道面平均、RESISC45：选服务器步长", tuple(runs), tuple(tunings), (), notes)
 
 
-SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4}
+# --- hpc5: faults, the ground server and neighbour averaging with seeds, RESISC45 (2026-12-05) -----------------------------
+FAULTS = ("root:1", "root:3", "laser:0.1", "laser:0.3", "flood:0.1", "flood:0.3", "bitflip:0.01", "bitflip:0.1")
+MAIN_T3 = ("ideal", "backbone", "backbone_mom90", "zo_flood", "revised", "revised_nosearch", "revised_fixed90", "fo_only", "per_node", "static", "neighbour")
+
+
+def hpc5(steps):
+    """E3: every fault at two strengths, with and without protection, for the revised method (EuroSAT, three seeds).
+    The ground server (one station, filled up, three stations) and neighbour averaging with five seeds on both tasks.
+    RESISC45: the main configurations, with and without the head rule, three seeds; and the class held by forward-only
+    satellites alone. All one simulated day on the test split, each configuration at its selected step (``steps``:
+    hpc2 and hpc4 together)."""
+    needed = [("t2", "revised"), ("t2", "ground"), ("t2", "ground_fill"), ("t2", "ground+3gs"), ("t2", "neighbour"), ("t1", "ground"),
+              ("t1", "neighbour")] + [("t3", config + rows) for config in MAIN_T3 for rows in ("", "+hr")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc2 and hpc4 and read their reports first")
+    runs, contrasts, labels = [], [], {}
+
+    def day(task, config, seed, **switches):
+        key = config + ("+hr" if switches.get("head_rows") else "") + ("+3gs" if switches.get("gs3") else "")
+        label = run_label(task, config, seed=seed, zonly=switches.get("zonly", False), head_rows=switches.get("head_rows", False), gs3=switches.get("gs3", False))
+        if switches.get("faults"):
+            label += "-" + switches["faults"].replace(":", "") + ("" if switches.get("protect", True) else "-bare")
+        runs.append(Run(label, task, config, seed=seed, server_lr=steps[task, key], eval_split="test", **switches))
+        return label
+
+    for fault in FAULTS:
+        for protect in (True, False):
+            for seed in SEEDS[:3]:
+                labels["fault", fault, protect, seed] = day("t2", "revised", seed, faults=fault, protect=protect)
+    for task in ("t2", "t1"):
+        for config in ("ground", "neighbour"):
+            for seed in SEEDS:
+                labels[task, config, seed] = day(task, config, seed)
+    for seed in SEEDS[:3]:
+        labels["t2", "ground_fill", seed] = day("t2", "ground_fill", seed)
+        labels["t2", "ground+3gs", seed] = day("t2", "ground", seed, gs3=True)
+    for config in MAIN_T3:
+        for rows in (False, True):
+            for seed in SEEDS[:3]:
+                labels["t3", config, rows, seed] = day("t3", config, seed, head_rows=rows)
+    for config in ("ideal", "backbone", "revised", "revised_nosearch"):
+        for seed in SEEDS[:3]:
+            labels["t3z", config, seed] = day("t3", config, seed, zonly=True, head_rows=True)
+    for fault in FAULTS:
+        contrasts.append(Contrast(f"EuroSAT，故障 {fault}：有保护 对 无保护", tuple((seed, labels["fault", fault, True, seed], labels["fault", fault, False, seed]) for seed in SEEDS[:3])))
+    for rows in (False, True):
+        for other in MAIN_T3:
+            if other not in ("revised",):
+                contrasts.append(Contrast(f"RESISC45{'，分类头按类别平均' if rows else ''}：修订后的方法 对 {CONFIGS[other][2]}",
+                                          tuple((seed, labels["t3", "revised", rows, seed], labels["t3", other, rows, seed]) for seed in SEEDS[:3])))
+    notes = ("所有运行 24 个仿真小时、测试集；各配置用 hpc2 或 hpc4 选出的服务器步长。",
+             "故障只加在修订后的方法上（EuroSAT，三个种子）：强星下线 1 或 3 个轨道面（第 6 到 12 小时），激光链路中断、泛洪丢包、比特翻转各两档；每档有保护、无保护各一次。",
+             "地面服务器版和只和相邻轨道面平均的对照对象在 hpc3（同样的种子和设置）；跨会话的比较在分析里做。")
+    return Session("hpc5", "故障、地面服务器、邻居平均（多种子）、RESISC45", tuple(runs), (), (), notes, (), tuple(contrasts))
+
+
+SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5}

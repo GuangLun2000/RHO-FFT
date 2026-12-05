@@ -22,6 +22,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
+from ..randomness import stable_seed
 from .scenario import EDGE_IN_PLANE, EDGE_LASER
 
 
@@ -209,3 +210,87 @@ def deliver(trace, budget, times, decisions, backend, method, round_s, view=None
                 received.add(sid)
     return Delivery(times, arrival, on_time, sorted(set(cut) - on_time), received, {sid for sid in reporting if sid in received},
                     [sid for sid in reporting if sid not in received], flood, sent, energy, everyone)
+
+
+def fault_views(delivery, faults, trace, protect, seed, r, rejected=None):
+    """What every replica receives in a round with faults (experiment E3; ``ho_fl.sat.protect``), from the ideal
+    ``delivery`` of the dual channel. Returns ``(assign, views)``: ``assign[plane]`` is the key of the information the
+    plane's replica receives, ``None`` for a plane that receives nothing (no root and no handover); ``views[key]`` is a
+    ``Delivery`` with the first-order updates, the counted participants and the zeroth-order reports of that key.
+
+    Planes whose roots exchanged their sums form a connected part of the ring; a part sums the on-time updates of its
+    planes. A replica holds the reports that reached its root by flooding; with protection the roots of a part
+    reconcile, so all of them hold the union. Updates and reports the numerical envelope set aside (``rejected``) are
+    left out; their senders still count."""
+    from dataclasses import replace as replaced
+
+    roles = trace.roles
+    planes = roles.planes
+    rejected = rejected or {"fo": set(), "zo": set()}
+    root = {}
+    for plane in range(planes):
+        backbone = roles.root(plane)
+        root[plane] = backbone if backbone not in faults.offline else (roles.sid(plane, 1) if protect else None)
+
+    def linked(plane):
+        following = (plane + 1) % planes
+        if root[plane] is None or root[following] is None:
+            return False
+        if protect:
+            return True   # the laser link, or a radio detour around it (or around a root that handed over)
+        edge = trace.edge(roles.root(plane), roles.root(following))
+        return edge not in faults.laser_down and root[plane] == roles.root(plane) and root[following] == roles.root(following)
+
+    part, label = {}, 0
+    start = next((plane for plane in range(planes) if not linked((plane - 1) % planes)), 0)   # where the ring is cut, if anywhere
+    for offset in range(planes):
+        plane = (start + offset) % planes
+        if root[plane] is None:
+            continue
+        if offset and linked((plane - 1) % planes) and ((plane - 1) % planes) in part:
+            part[plane] = part[(plane - 1) % planes]
+        else:
+            part[plane], label = label, label + 1
+    participants = sorted(delivery.beacons)
+    if faults.flood_loss or faults.offline:
+        ends = trace.edges.astype(int)
+        neighbours = {sid: [] for sid in range(roles.count)}
+        for edge, (a, b) in enumerate(ends):
+            neighbours[int(a)].append((int(b), edge))
+            neighbours[int(b)].append((int(a), edge))
+        reached = {}
+        for sender in participants:
+            seen, frontier = {sender}, [sender]
+            while frontier:
+                node = frontier.pop()
+                for other, edge in neighbours[node]:
+                    if other in seen or other in faults.offline:
+                        continue
+                    if faults.flood_loss and stable_seed(seed, "fault", "flood", r, sender, edge) / 2 ** 32 < faults.flood_loss:
+                        continue
+                    seen.add(other)
+                    frontier.append(other)
+            reached[sender] = seen
+        held = {plane: {sender for sender in participants if root[plane] in reached[sender]} for plane in range(planes) if root[plane] is not None}
+    else:
+        held = {plane: set(participants) for plane in range(planes) if root[plane] is not None}
+    if protect:   # report reconciliation between the roots of a connected part
+        union = {}
+        for plane, key in part.items():
+            union.setdefault(key, set()).update(held[plane])
+        held = {plane: union[part[plane]] for plane in held}
+    assign, views = {}, {}
+    for plane in range(planes):
+        if root[plane] is None:
+            assign[plane] = None
+            continue
+        key = (part[plane], frozenset(held[plane]))
+        assign[plane] = key
+        if key not in views:
+            members = {other for other, value in part.items() if value == part[plane]}
+            on_time = {sid for sid in delivery.on_time if roles.plane(sid) in members and sid not in rejected["fo"]}
+            reports = set(held[plane])
+            views[key] = replaced(delivery, on_time=on_time, beacons=reports,
+                                  zo_received={sid for sid in delivery.zo_received if sid in reports and sid not in rejected["zo"]},
+                                  components=[members])
+    return assign, views

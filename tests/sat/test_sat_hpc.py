@@ -34,14 +34,19 @@ def fake_steps():
 
 # --- the session lists -----------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("session", [S.hpc1(), S.hpc2(), S.hpc3(fake_steps()), S.hpc4()], ids=["hpc1", "hpc2", "hpc3", "hpc4"])
+def fake_steps5():
+    keys = [("t2", "revised"), ("t2", "ground"), ("t2", "ground_fill"), ("t2", "ground+3gs"), ("t2", "neighbour"), ("t1", "ground"), ("t1", "neighbour")]
+    return {**{key: 3.0 for key in keys}, **{("t3", config + rows): 10.0 for config in S.MAIN_T3 for rows in ("", "+hr")}}
+
+
+@pytest.mark.parametrize("session", [S.hpc1(), S.hpc2(), S.hpc3(fake_steps()), S.hpc4(), S.hpc5(fake_steps5())], ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
     for run in session.runs:   # every configuration resolves (nothing is loaded)
         cfg = SatConfig(**run.fields()).resolve()
         assert (cfg.method, cfg.variant, cfg.server_lr) == (run.method, run.variant, run.server_lr)
-        assert cfg.gs_sites == (S.GROUND_THREE if run.gs3 else ["cambridge"])
+        assert cfg.gs_sites == (S.GROUND_THREE if run.gs3 else ["cambridge"]) and (cfg.faults, cfg.protect) == (run.faults, run.protect)
         assert run.expected_minutes() > 0 and run.describe().startswith(S.TASK_NAMES[run.task])
     for tuning in session.tunings:
         assert [step for step, _ in tuning.labels] in (list(S.STEPS), list(S.STEPS_WIDE)) and all(label in labels for _, label in tuning.labels)

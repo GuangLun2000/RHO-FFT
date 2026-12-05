@@ -27,6 +27,7 @@ of a round (with its parts in ``wall_parts_s``) and of an evaluation, and their 
 summary. They are what the GPU budget of the experiments is planned from. All of them are differences of a
 monotonic clock, so an adjustment of the system time cannot make one negative.
 """
+import math
 import time
 from collections import Counter
 from dataclasses import asdict
@@ -45,8 +46,9 @@ from .config import CLASSES
 from .energy import Batteries
 from .links import LinkBudget
 from .methods import resolve
-from .network import deliver, timeline
+from .network import deliver, fault_views, timeline
 from .policy import SKIP_REASONS, decide
+from .protect import corrupt, draw_round, envelope, parse_faults
 from .scenario import ensure_trace
 
 REPO = Path(__file__).resolve().parents[2]
@@ -66,6 +68,18 @@ def _clock(cuda):
 
 def _minutes(seconds):
     return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
+def _finite_or_none(value):
+    """``value`` with every number that is not finite replaced by ``None``: a corrupted update (experiment E3, no
+    protection) can make a diagnostic overflow, and the logs only take finite numbers. Finite values pass unchanged."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: _finite_or_none(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite_or_none(item) for item in value]
+    return value
 
 
 def _all_finite(tensors):
@@ -148,8 +162,7 @@ def run(cfg):
                   "torch_version": torch.__version__, "cuda_version": torch.version.cuda,
                   "gpu": torch.cuda.get_device_name(0) if cuda else None}
         write_json(out / "config.json", config)
-        if cfg.faults:
-            raise NotImplementedError("Fault injection arrives in milestone P-S4")
+        spec = parse_faults(cfg.faults)   # E3: one kind of fault, with or without the protection of C3
 
         def log_evaluation(rounds_done, final=False):
             # Said before it starts: on a slow GPU an evaluation takes minutes, and the page must not look stuck meanwhile.
@@ -183,7 +196,8 @@ def run(cfg):
             view = trace.view(r, cfg.slots_per_round)
             budget = LinkBudget(trace, view, cfg.rf_gain_dbi, cfg.laser_gbps)
             times = timeline(cfg, budget, trace, b.full_bytes)
-            decisions = decide(r, view, budget, times, batteries, method, cfg, b, roles)
+            faults = draw_round(spec, cfg.seed, r, trace)
+            decisions = decide(r, view, budget, times, batteries, method, cfg, b, roles, offline=faults.offline)
             participants = sorted(sid for sid, decision in decisions.items() if decision.participate)
             # Local training, each participant from the replica of its plane.
             reports, probes, seconds, seen, mark = {}, {}, {}, {}, _clock(cuda)
@@ -206,17 +220,35 @@ def run(cfg):
                 diverged = r   # detected before anything of this round is aggregated or logged
                 break
             trained = _clock(cuda)
+            corrupted = corrupt(reports, probes, faults, cfg.seed, r) if spec else []   # in transmission, after training
             delivery = deliver(trace, budget, times, decisions, b, method, cfg.round_s, view=view, sites=cfg.gs_sites)
             delivered = time.perf_counter()
-            search = None
+            search, received, fault_log = None, delivery, None
+            if spec:
+                rejected = envelope(reports, probes) if cfg.protect else {"fo": set(), "zo": set(), "probe": set()}
+                probes = {sid: probe for sid, probe in probes.items() if sid not in rejected["probe"]}
+                assign, views = fault_views(delivery, faults, trace, cfg.protect, cfg.seed, r, rejected)
+                for group in list(groups.ids):   # replicas that receive different information go separate ways
+                    parts = {}
+                    for plane in groups.members(group):
+                        parts.setdefault(assign[plane], []).append(plane)
+                    if len(parts) > 1:
+                        groups.split(group, list(parts.values()))
+                received = {group: (views[assign[groups.members(group)[0]]] if assign[groups.members(group)[0]] is not None else None)
+                            for group in groups.ids}
+                fault_log = {"offline": sorted(faults.offline), "laser_down": len(faults.laser_down), "corrupted": [list(item) for item in corrupted],
+                             "rejected": {key: sorted(value) for key, value in rejected.items()}, "views": len(views),
+                             "without_update": sorted(plane for plane, key in assign.items() if key is None)}
             if method.exchange == "neighbour":
                 updates, terms = None, neighbour_round(groups, reports, delivery, roles, cfg.server_lr)
             elif method.upstream_rule:
-                updates, terms = round_updates(groups, reports, delivery, b.cfg)
+                updates, terms = round_updates(groups, reports, received, b.cfg)
                 groups.apply(updates, cfg.server_lr)
             else:
                 updates = None
-                terms, search = advance(groups, reports, delivery, b.cfg, method, cfg.server_lr, probes, seen)
+                terms, search = advance(groups, reports, received, b.cfg, method, cfg.server_lr, probes, seen)
+            if spec:
+                groups.merge_identical()
             if not _all_finite(tensor for group in groups.ids for tensor in groups.state(group).values()):
                 diverged = r
                 break
@@ -282,7 +314,9 @@ def run(cfg):
                 "skipped": {reason: skipped.get(reason, 0) for reason in SKIP_REASONS},
                 "battery_min": {kind: min((batteries.share(sid) for sid in roles.members(kind)), default=None) if kind != "B" else None
                                 for kind in CLASSES},
-                "task_loss": round_loss, "channels": channels, "search": search, "wall_s": logged - round_started,
+                "task_loss": round_loss, "channels": _finite_or_none(channels) if spec else channels,
+                "search": _finite_or_none(search) if spec else search, "wall_s": logged - round_started,
+                **({"faults": fault_log} if spec else {}),
                 # Where the round's wall time went: local training, the network model (CPU), replay and aggregation, logging.
                 "wall_parts_s": {"train": trained - round_started, "deliver": delivered - trained,
                                  "aggregate": aggregated - delivered, "log": logged - aggregated}})

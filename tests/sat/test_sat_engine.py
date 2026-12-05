@@ -706,3 +706,36 @@ def test_ground_server_uses_only_planes_that_see_a_station(make):
     assert len(filled) > len(ledger) and {(row["round"], row["sid"]) for row in ledger} <= {(row["round"], row["sid"]) for row in filled}
     with pytest.raises(ValueError):
         resolve("m7", ["fill"])
+
+
+# --- E3: faults and the protection measures (ho_fl/sat/protect.py) --------------------------------------------------------
+
+@pytest.mark.parametrize("fault", ["root:3@1-4", "laser:1.0", "flood:0.5", "bitflip:1.0"])
+def test_faults_split_replicas_without_protection_and_not_with_it(make, fault):
+    def rounds_of(protect):
+        cfg = make(method="m7", variant="fo_mean,line", faults=fault, protect=protect)
+        summary = run(cfg)
+        return summary, read_jsonl(Path(cfg.output) / "rounds.jsonl")
+
+    guarded, rows = rounds_of(True)
+    assert guarded["status"] == "COMPLETED" and all(row["replica_groups"] == 1 for row in rows) and all("faults" in row for row in rows)
+    exposed, rows_exposed = rounds_of(False)
+    if fault.startswith("bitflip"):
+        corrupted = sum(len(row["faults"]["corrupted"]) for row in rows)
+        assert corrupted > 0 and sum(len(row["faults"]["rejected"]["fo"]) for row in rows) > 0   # the envelope set them aside
+        assert exposed["status"] in ("COMPLETED", "DIVERGED")
+    else:
+        assert max(row["replica_groups"] for row in rows_exposed) > 1   # replicas went separate ways
+    if fault.startswith("root"):
+        assert all(row["faults"]["offline"] == [0, 40, 80] for row in rows[1:4]) and rows[0]["faults"]["offline"] == []
+        assert any(row["faults"]["without_update"] == [0, 4, 8] for row in rows_exposed)
+
+
+def test_fault_forms_are_checked(make):
+    from ho_fl.sat.protect import parse_faults
+    assert parse_faults("root:3").window == (36, 72) and parse_faults("laser:0.3").level == 0.3 and parse_faults("") is None
+    for text in ("root:2", "laser:1.5", "quake:0.1", "flood"):
+        with pytest.raises(ValueError):
+            parse_faults(text)
+    with pytest.raises(ValueError):
+        make(method="m0", faults="laser:0.1")   # no exchange in orbit to disturb
