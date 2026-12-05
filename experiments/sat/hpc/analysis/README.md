@@ -44,4 +44,7 @@ The session is the one a script was written for; for the few scripts without a d
 | `baselines.py`, `fig_baselines.py` | hpc3, hpc5, hpc8, hpc12, hpc42, hpc47, hpc48 | Our method against every baseline, original and strengthened, with the steps and sessions behind each cell; the figure of accuracies and leads |
 | `speed.py` | main-comparison runs | The hour at which our method reaches each baseline's end-of-day accuracy, and from which it stays above it |
 | `fig_main.py`, `fig_regime.py`, `cost.py` | all | Main-comparison figure, regime figure, energy and bytes per method |
+| `afternoon.py`, `fig_afternoon.py` | hpc49 to hpc66 | The afternoon of 2026-12-05: 240 satellites, SmolLM3-3B, fresh seeds, the ground server with more stations, local steps; the figures of the 240-satellite and the SmolLM3-3B comparisons |
+| `cost_bench.py` | bench1, bench2, the ledgers | GPU time, floating-point operations and memory of every method per satellite class and simulated day |
+| `evening.py` | hpc67 to hpc74 | The evening of 2026-12-05: the SmolLM3-3B follow-up and the server-step warm-up, model sizes, 60 satellites, on-board compute, weaker radios, half the solar input |
 | `gpu_hours.py` | all | GPU hours per session from a `sacct` dump (usage in its docstring) |
