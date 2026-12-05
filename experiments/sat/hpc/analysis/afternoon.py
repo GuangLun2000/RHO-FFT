@@ -1,7 +1,7 @@
 """The sessions of 2026-12-05 afternoon (hpc49 to hpc56): every comparison they were run for, as paired contrasts over
 seeds (acc.contrast). Reads every session folder under HPC_RESULTS (point it at a folder that holds the morning's and
 the afternoon's sessions). The served average where both runs record it, else the replica, as each line says.
-Usage: HPC_RESULTS=<merged folder> python afternoon.py [section ...]   (sections: A B C D E; default all)"""
+Usage: HPC_RESULTS=<merged folder> python afternoon.py [section ...]   (sections: A B C D E F; default all)"""
 import io, contextlib, glob, statistics, sys
 from pathlib import Path
 with contextlib.redirect_stdout(io.StringIO()):
@@ -10,7 +10,7 @@ import acc
 
 R = T.R
 S42, S47, S10 = range(42, 47), range(47, 52), range(42, 52)
-WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("ABCDE")
+WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("ABCDEF")
 
 
 def run_of(label):
@@ -161,7 +161,19 @@ def section_e():
             print(f"- 一个批次减去掉推理芯片卫星：{contrast_cell(one, none)}")
 
 
+def section_f():
+    print("\n## F hpc57、hpc58：只让强星训练，计算加到和我们的方法一样多（每次参与 14 个本地步）")
+    for task, rows, name in (("t3", "-hr", "RESISC45（分类头平均）"), ("t2", "", "EuroSAT"), ("t1", "", "HumAID")):
+        table(f"F {name}（平均模型，种子 42 到 46）",
+              [("只让强星训练，14 个本地步（一天的计算是 5 步时的 2.8 倍）", f"{task}-backbone_avg{rows}-e14-s{{s}}"),
+               ("只让强星训练，5 个本地步（主实验）", f"{task}-backbone_avg{rows}-s{{s}}")],
+              "我们的方法", f"{task}-all_avg{rows}-s{{s}}", S42, True)
+        more, base = values(f"{task}-backbone_avg{rows}-e14-s{{s}}", S42, True), values(f"{task}-backbone_avg{rows}-s{{s}}", S42, True)
+        if more and base:
+            print(f"- 14 个本地步减 5 个本地步：{contrast_cell(more, base)}")
+
+
 if __name__ == "__main__":
-    for key, function in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d), ("E", section_e)):
+    for key, function in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d), ("E", section_e), ("F", section_f)):
         if key in WHICH:
             function()

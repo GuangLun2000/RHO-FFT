@@ -26,6 +26,19 @@ SEEDS = range(42, 47)
 # with the step search on one batch (hpc56)
 ROWS = B.ROWS[:2] + (("all_probe1_avg", "我们的方法，只在一个批次上测步长", "混合阶（按层、跟着轨道）"),
                      ("all_noz_avg", "我们的方法，去掉推理芯片卫星", "混合阶（按层、跟着轨道）")) + B.ROWS[2:]
+# The strong satellites alone at 14 local steps per participation (hpc57, hpc58), after their row at 5 steps
+ROWS = tuple(row for config_row in ROWS for row in ((config_row,) + ((("backbone_avg-e14", "只让强星训练，每次参与 14 个本地步", "纯一阶"),)
+                                                                     if config_row[0] == "backbone_avg" else ())))
+
+
+def label_pattern(pattern, task, config):
+    """The label pattern and configuration of a row's runs: a configuration ending in -e<n> (local steps other than
+    5) carries them just before the seed."""
+    config = B.MOVED.get(task, {}).get(config, config)
+    head, _, tail = config.rpartition("-e")
+    if head and tail.isdigit():
+        return pattern.replace("-s{s}", f"-e{tail}-s{{s}}"), head
+    return pattern, config
 
 
 def argument(name, default=None):
@@ -58,6 +71,7 @@ def run_cost(run, bench):
     variants = [part.strip() for part in config.get("variant", "").split(",")]
     search, depth, scale = "line" in variants or "line_b" in variants, bench["depth"], 24.0 / float(config["hours"])
     q_scale = (1 + config.get("q", 2)) / (1 + bench["q"])   # the zeroth-order part grows with the directions per step
+    e_scale = int(config.get("E", bench["E"])) / bench["E"]   # every operation of a participation grows with its local steps
     keys = bench["by_key"]
     probe_batches = 1 if "probe1" in variants else 0
     totals = {k: {"participations": 0.0, "seconds": 0.0, "flops": 0.0, "seconds_shared": 0.0, "flops_shared": 0.0, "memory": 0,
@@ -77,7 +91,7 @@ def run_cost(run, bench):
             if got is None:
                 missing.add(op)
                 continue
-            factor = q_scale if got["zo"] and op != "head" else 1.0
+            factor = (q_scale if got["zo"] and op != "head" else 1.0) * e_scale
             seconds = got["median_s"] * factor
             flops = got["flops"] * factor
             cell["seconds"] += scale * seconds
@@ -112,10 +126,10 @@ def table(bench):
             continue
         rows = []
         for config, name, family in ROWS:
-            label_config = B.MOVED.get(task, {}).get(config, config)
+            label, label_config = label_pattern(pattern, task, config)
             costs, accs, served, missing, where = [], [], [], set(), set()
             for seed in SEEDS:
-                run = find(pattern.format(c=label_config, s=seed))
+                run = find(label.format(c=label_config, s=seed))
                 if run is None:
                     continue
                 totals, lost, _ = run_cost(run, bench[task])
@@ -159,7 +173,7 @@ def to_match(result):
         for config, row in rows.items():
             if config in ("all_avg", "ideal_avg"):
                 continue
-            theirs, n = speed.mean_curve(pattern, B.MOVED.get(task, {}).get(config, config))
+            theirs, n = speed.mean_curve(*label_pattern(pattern, task, config))
             if theirs is None:
                 continue
             target = theirs[-1]
@@ -236,7 +250,8 @@ def figure(result, path):
     names = {"all_avg": "ours", "ideal_avg": "ideal", "backbone_avg": "backbone only", "per_node_all_avg": "hybrid by node +search",
              "static_all_avg": "static cut +search", "full": "brief's full method", "ground_line_avg": "HO-FL ground +search",
              "ground_line_avg-3gs": "HO-FL ground +search 3gs", "ground": "HO-FL ground", "ground-3gs": "HO-FL ground 3gs",
-             "per_node_brief": "HDO (by node)", "neighbour": "DFedSat (neighbours)", "zo_flood": "ZO flooding"}
+             "per_node_brief": "HDO (by node)", "neighbour": "DFedSat (neighbours)", "zo_flood": "ZO flooding",
+             "backbone_avg-e14": "backbone only, 14 local steps", "all_probe1_avg": "ours, probe on 1 batch", "all_noz_avg": "ours without Z"}
     for ax, (task, block) in zip(axes, result.items()):
         for row in block["rows"]:
             ours = row["config"] == "all_avg"
