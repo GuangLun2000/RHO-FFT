@@ -118,6 +118,7 @@ class Run:
     faults: str = ""             # a fault of experiment E3 (ho_fl.sat.protect), e.g. "root:3"
     protect: bool = True         # the protection measures of C3 (only meaningful with a fault)
     satellite_alpha: float = None   # within-plane Dirichlet concentration of the partition; None keeps 5
+    pi_scale: float = None       # every class's invitation probability multiplied by it (at most 1); None keeps them
 
     @property
     def method(self):
@@ -134,6 +135,8 @@ class Run:
                   "server_lr": self.server_lr, "eval_split": self.eval_split}
         if self.pi_b is not None:
             values["pi"] = {**DEFAULT_PI, "B": self.pi_b}
+        if self.pi_scale is not None:
+            values["pi"] = {kind: min(1.0, chance * self.pi_scale) for kind, chance in values.get("pi", DEFAULT_PI).items()}
         if self.gs3:
             values["gs_sites"] = list(GROUND_THREE)
         if self.faults:
@@ -156,6 +159,8 @@ class Run:
             extra.insert(0, f"故障 {self.faults}，{'有' if self.protect else '无'}保护")
         if self.satellite_alpha is not None:
             extra.insert(0, f"面内数据差异 α={self.satellite_alpha:g}")
+        if self.pi_scale is not None:
+            extra.insert(0, f"所有卫星的受邀概率乘以 {self.pi_scale:g}（最多 1）")
         return f"{data} · {config_text(self.config, self.gs3)} · " + "，".join(extra)
 
     def resources(self):
@@ -171,7 +176,8 @@ class Run:
     def group(self):
         """What the run is apart from its seed (and label): runs that differ only in the seed form one group."""
         config = (self.config + ("+3gs" if self.gs3 else "") + (f"+{self.faults}{'' if self.protect else '!'}" if self.faults else "")
-                  + (f"+sa{self.satellite_alpha:g}" if self.satellite_alpha is not None else ""))
+                  + (f"+sa{self.satellite_alpha:g}" if self.satellite_alpha is not None else "")
+                  + (f"+pix{self.pi_scale:g}" if self.pi_scale is not None else ""))
         return (self.task, config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
@@ -1439,7 +1445,44 @@ def hpc32(steps):
     return Session("hpc32", "HO-FL 的一阶规则：主表以外的证据（只在弱卫星上的类别、两天、故障）", tuple(runs), tuple(tunings), (), notes)
 
 
+# --- hpc33: does the measured noise scale predict when more participants help? (2026-12-05) -------------------------------
+
+
+def hpc33(steps):
+    """A test of what the measured noise scale predicts (hpc25: on RESISC45, EuroSAT and with three ground stations it
+    grows from about 5 to 10 satellites in the first hours to 30 to 50 in the last; on HumAID it stays at 6 to 7). By
+    McCandlish et al., a round's progress grows as n / (n + B) with its n participants, so with the usual 18 or so
+    participants doubling them should add little early and much late on RESISC45 and EuroSAT, halving them the
+    reverse, and on HumAID both should matter little all day. Written down before the runs: the paired gap of twice
+    the invitations over the usual ones, in the last four simulated hours, exceeds the gap in the first four on RESISC45
+    and EuroSAT. The method with HO-FL's rule (invitations of every class times 0.5 and 2, at most 1), five seeds, test
+    split, one simulated day, at hpc26's steps (``steps``); the usual invitations are hpc27's runs. And the
+    backbone-only method with every strong satellite invited every round (12 of them, against the method's 18 or so
+    participants), which bounds how much of the method's gain is only the number of participants."""
+    needed = [("t3", "revised_all+hr"), ("t2", "revised_all"), ("t1", "revised_all")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc26's root")
+    runs = []
+    for task, rows in (("t3", True), ("t2", False), ("t1", False)):
+        for scale in (0.5, 2.0):
+            for seed in SEEDS:
+                runs.append(Run(run_label(task, "revised_all", head_rows=rows, seed=seed) + f"-pix{scale:g}", task, "revised_all", seed=seed,
+                                eval_split="test", head_rows=rows, pi_scale=scale, server_lr=steps[task, "revised_all" + ("+hr" if rows else "")]))
+    backbone = {"t3": "backbone+hr", "t2": "backbone", "t1": "backbone"}
+    for task, rows in (("t3", True), ("t2", False), ("t1", False)):
+        for seed in SEEDS:
+            runs.append(Run(run_label(task, "backbone", head_rows=rows, seed=seed) + "-pix2", task, "backbone", seed=seed, eval_split="test",
+                            head_rows=rows, pi_scale=2.0, server_lr=steps[task, backbone[task]]))
+    notes = ("测试集，24 个仿真小时，种子 42 到 46；我们的方法（HO-FL 的规则加步长搜索），三类卫星的受邀概率都乘以 0.5 或 2（最多 1），步长是 hpc26 选的；"
+             "受邀概率不变的运行在 hpc27，逐个种子配对。",
+             "事先写下的预测：测得的噪声规模在 RESISC45、EuroSAT 上从开始的 5 到 10 颗卫星涨到最后的 30 到 50 颗，所以参与者加倍在最后四小时的好处应大于最初四小时；"
+             "HumAID 的噪声规模一直是 6 到 7 颗，加倍、减半的影响都应该小。",
+             "只让强星训练，每颗强星每轮都受邀（12 颗，我们的方法每轮约 18 颗参与）：我们的方法的优势有多少只是参与者多。步长用 hpc2、hpc4 为它选的。")
+    return Session("hpc33", "测得的噪声规模能否预测参与者多少何时有用", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
-            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32}
+            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33}

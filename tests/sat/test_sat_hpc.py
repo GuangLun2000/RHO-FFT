@@ -60,10 +60,12 @@ def fake_steps5():
                                      S.hpc31({("t3", key): 30.0 for key in ("revised_all", "revised_all+hr", "per_node_all+hr", "static_all",
                                                                            "static_all+hr", "per_node_all+pib0.1", "per_node_all+pib0.05")}),
                                      S.hpc32({**{(task, key): 30.0 for task in ("t2", "t3") for key in ("revised_all", "revised_all+hr")},
-                                              ("t3", "per_node_all+hr"): 100.0, ("t2", "per_node_all"): 30.0})],
+                                              ("t3", "per_node_all+hr"): 100.0, ("t2", "per_node_all"): 30.0}),
+                                     S.hpc33({("t3", "revised_all+hr"): 30.0, ("t2", "revised_all"): 30.0, ("t1", "revised_all"): 100.0,
+                                              ("t3", "backbone+hr"): 10.0, ("t2", "backbone"): 10.0, ("t1", "backbone"): 10.0})],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
-                              "hpc32"])
+                              "hpc32", "hpc33"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -81,6 +83,13 @@ def test_sessions_are_well_formed(session):
         assert item.pairs and all(a in labels and b in labels for _, a, b in item.pairs)
         assert all(session.run(a).seed == seed == session.run(b).seed for seed, a, b in item.pairs)
     assert S.DEFAULT_PI == SatConfig().pi
+
+
+def test_the_invitation_scale_multiplies_every_class_up_to_one():
+    assert SatConfig(**S.Run("x", "t3", "revised_all", pi_scale=2.0).fields()).resolve().pi == {"B": 1.0, "H": 0.25, "Z": 0.2}
+    assert SatConfig(**S.Run("x", "t3", "revised_all", pi_scale=0.5, pi_b=0.1).fields()).resolve().pi == {"B": 0.05, "H": 0.0625, "Z": 0.05}
+    assert "pi" not in S.Run("x", "t3", "revised_all").fields()
+    assert S.Run("x", "t3", "revised_all", pi_scale=2.0).group() != S.Run("x", "t3", "revised_all").group()
 
 
 def test_hpc1_asks_what_the_plan_says():
