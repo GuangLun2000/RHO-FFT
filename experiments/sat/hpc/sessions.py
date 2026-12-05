@@ -102,6 +102,9 @@ STUDY_1204 = (("t2-m2", "t2-backbone"), ("t2-m7-line", "t2-revised"), ("t2-m7-li
               ("t2z-m2", "t2z-backbone"), ("t2z-m7-line", "t2z-revised"), ("t2z-m7-line-zo_zeroed", "t2z-revised_nosearch"),
               ("t2z-m0", "t2z-ideal"), ("t2-m4-zo_zeroed", "t2-zo_flood_nozo"))
 
+SCENARIO_WORDS = {"s3": "24 个轨道面 × 每面 10 颗 = 240 颗，其他和 s1 相同"}
+SCENARIO_SIZE = {"s3": 2.0}   # how many times s1's participants a round has
+
 # Wall minutes of a run of 24 simulated hours on one GPU by itself (Zenith MI355X, 2026-12-04, without the start-up;
 # HumAID from the A100 estimate of docs/reports/P-S4.md). Only the order of the queue and the projection depend on it.
 MINUTES_PER_DAY = {"t1": 16.0, "t2": 4.5, "t3": 5.0}   # measured in hpc1 (2026-12-05), three runs sharing one MI355X
@@ -130,6 +133,7 @@ class Run:
     served_periods: float = None  # time constant of the served average (orbit_avg) in orbital periods; None keeps one
     served_warm: bool = False     # the served average starts as the plain mean of the rounds so far
     q: int = None                 # zeroth-order directions per local step; None keeps SatConfig's 2
+    scenario: str = None          # constellation (config.SCENARIOS); None keeps s1, 120 satellites
 
     @property
     def method(self):
@@ -162,6 +166,8 @@ class Run:
             values["served_warm"] = True
         if self.q is not None:
             values["q"] = self.q
+        if self.scenario is not None:
+            values["scenario"] = self.scenario
         return values
 
     def describe(self):
@@ -188,18 +194,24 @@ class Run:
             extra.insert(0, "提供的平均模型从头几轮的简单平均开始（不带初始模型）")
         if self.q is not None:
             extra.insert(0, f"每个本地步沿 {self.q} 个随机方向做零阶估计")
+        if self.scenario is not None:
+            extra.insert(0, f"星座 {self.scenario}（{SCENARIO_WORDS.get(self.scenario, self.scenario)}）")
         return f"{data} · {config_text(self.config, self.gs3)} · " + "，".join(extra)
 
     def resources(self):
         """Files a run creates on first use and others then read: the trace, the task's prepared data, the
         partition of its split and seed. The launcher lets one run create each of them before others start."""
         trace = "trace" if self.hours <= 24 else f"trace:{self.hours:g}h"   # a run longer than a day has a trace of its own
+        if self.scenario is not None:   # so does another constellation, and its partitions are its own
+            return (f"{trace}:{self.scenario}", f"task:{self.task}",
+                    f"partition:{self.task}:{'zonly' if self.zonly else 'base'}:{self.seed}:{self.scenario}")
         return (trace, f"task:{self.task}", f"partition:{self.task}:{'zonly' if self.zonly else 'base'}:{self.seed}")
 
     def expected_minutes(self):
         slower = SLOWER.get(self.config, 1.0) if self.task == "t1" else 1.0
         if self.q is not None:   # forward passes along the directions grow with q (one plus q per step)
             slower *= (1 + self.q) / 3
+        slower *= SCENARIO_SIZE.get(self.scenario, 1.0)   # participants per round grow with the constellation
         return MINUTES_PER_DAY[self.task] * self.hours / 24.0 * slower * EVALUATES_TWELVE.get(self.config, {}).get(self.task, 1.0)
 
     def group(self):
@@ -209,7 +221,8 @@ class Run:
                   + (f"+pix{self.pi_scale:g}" if self.pi_scale is not None else "")
                   + (f"+ramp{self.pi_ramp:g}" if self.pi_ramp is not None else "")
                   + (f"+sp{self.served_periods:g}" if self.served_periods is not None else "")
-                  + ("+warm" if self.served_warm else "") + (f"+q{self.q}" if self.q is not None else ""))
+                  + ("+warm" if self.served_warm else "") + (f"+q{self.q}" if self.q is not None else "")
+                  + (f"+{self.scenario}" if self.scenario is not None else ""))
         return (self.task, config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
@@ -263,12 +276,14 @@ def tag(task, zonly=False):
     return task + ("z" if zonly else "")
 
 
-def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, seed=None, pi_b=None, prefix="", gs3=False, q=None):
+def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, seed=None, pi_b=None, prefix="", gs3=False, q=None, size=None):
     parts = [prefix + tag(task, zonly), config + ("-3gs" if gs3 else "")]
     if head_rows:
         parts.append("hr")
     if q is not None:
         parts.append(f"q{q}")
+    if size is not None:   # satellites of another constellation than s1's 120
+        parts.append(f"n{size}")
     if pi_b is not None:
         parts.append(f"pib{pi_b:g}")
     if server_lr is not None:
@@ -2231,8 +2246,71 @@ def hpc50(steps49, top49):
     return Session("hpc50", "hpc49 选出步长的测试", tuple(runs), tuple(tunings), (), notes)
 
 
+# --- hpc52 and hpc53: twice the constellation (2026-12-05, afternoon) -------------------------------------------------------
+SCALE, SCALE_SIZE = "s3", 240   # config.SCENARIOS: 24 planes of 10 satellites, s1's orbit and classes
+# (configuration whose grid selects the step, configuration of the test runs)
+SCALE_CONFIGS = (("revised_all", "all_avg"), ("backbone", "backbone_avg"), ("per_node_all", "per_node_all_avg"), ("ideal", "ideal_avg"),
+                 ("ground", "ground"))
+SCALE_TASKS = ("t3", "t2", "t1")
+
+
+def scale_key(config, rows):
+    return config + ("+hr" if rows else "") + f"+n{SCALE_SIZE}"
+
+
+def hpc52():
+    """Server-step grids on a constellation twice the size (s3: 24 planes of 10 satellites, 240 in all, with s1's
+    orbit, classes per plane and data, which the partition now spreads over twice as many satellites): validation,
+    12 simulated hours, seed 42, steps 1 to 300. Our method (HO-FL's rule, step search), the strong satellites alone,
+    hybrid by node under the same rule, the ideal, and HO-FL on a ground server with one station as in the literature;
+    RESISC45 with the head rule, EuroSAT, HumAID. hpc53 tests at the selected steps."""
+    runs, tunings = [], []
+    for task in SCALE_TASKS:
+        rows = task == "t3"
+        for config, _ in SCALE_CONFIGS:
+            labels = []
+            for step in STEPS_LONG:
+                runs.append(Run(run_label(task, config, head_rows=rows, server_lr=step, prefix="tune-", size=SCALE_SIZE), task, config,
+                                hours=TUNE_HOURS, server_lr=step, head_rows=rows, scenario=SCALE))
+                labels.append((step, runs[-1].label))
+            tunings.append(Tuning(task, scale_key(config, rows), tuple(labels)))
+    notes = (f"星座 {SCALE}：24 个轨道面 × 每面 10 颗 = 240 颗（主实验是 12 × 10 = 120 颗），轨道高度、倾角、每面的星种和数据都和主实验相同，同样的训练数据分给两倍的卫星。",
+             "选服务器步长：验证集，12 个仿真小时，种子 42，步长 1 到 300。我们的方法、只让强星训练、按节点混合（都用 HO-FL 的一阶规则和步长搜索）、理想中心化、"
+             "地面服务器版 HO-FL 原版（1 个地面站）；RESISC45（分类头平均）、EuroSAT、HumAID。hpc53 用选出的步长测试。")
+    return Session("hpc52", "两倍大的星座（240 颗）：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc53(steps52, top52):
+    """The test runs of hpc52's grids on the constellation of 240 satellites: test split, 24 simulated hours, seeds 42
+    to 46, at the steps hpc52 selected (``steps52``: ``{(task, scale_key): step}``; ``top52``: the largest step each grid
+    tried). The in-orbit configurations evaluate the served average too; where a selected step is the largest tried, one
+    more grid run a step above it, as the selection rule asks."""
+    keys = [(task, scale_key(config, task == "t3")) for task in SCALE_TASKS for config, _ in SCALE_CONFIGS]
+    missing = sorted(key for key in keys if key not in steps52)
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give the root of hpc52")
+    runs, tunings, edge = [], [], []
+    for task in SCALE_TASKS:
+        rows = task == "t3"
+        for tuned, config in SCALE_CONFIGS:
+            key = scale_key(tuned, rows)
+            for seed in SEEDS:
+                runs.append(Run(run_label(task, config, head_rows=rows, seed=seed, size=SCALE_SIZE), task, config, seed=seed, eval_split="test",
+                                head_rows=rows, server_lr=steps52[task, key], scenario=SCALE))
+            if steps52[task, key] == top52[task, key]:
+                step = NEXT_STEP[top52[task, key]]
+                runs.append(Run(run_label(task, tuned, head_rows=rows, server_lr=step, prefix="tune-", size=SCALE_SIZE), task, tuned,
+                                hours=TUNE_HOURS, server_lr=step, head_rows=rows, scenario=SCALE))
+                tunings.append(Tuning(task, key, ((step, runs[-1].label),)))
+                edge.append(f"{task} {key}: {top52[task, key]:g} -> {step:g}")
+    notes = (f"星座 {SCALE}（240 颗），测试集，24 个仿真小时，种子 42 到 46，用 hpc52 选出的步长；在轨的配置同时评估一个轨道周期的平均模型，地面服务器版只有服务器上的模型。",
+             "选出的步长是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
+    return Session("hpc53", "两倍大的星座（240 颗）：测试", tuple(runs), tuple(tunings), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
-            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51}
+            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
+            "hpc52": hpc52, "hpc53": hpc53}

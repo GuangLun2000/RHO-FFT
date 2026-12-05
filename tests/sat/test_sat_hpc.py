@@ -57,6 +57,14 @@ def fake_steps50():
     return steps, top
 
 
+def fake_steps53():
+    """hpc53's inputs: hpc52's selections, one of them at the top of its grid."""
+    built = S.hpc52()
+    top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in built.tunings}
+    steps = {key: (value if key == ("t1", S.scale_key("ground", False)) else 30.0) for key, value in top.items()}
+    return steps, top
+
+
 @pytest.mark.parametrize("session", [S.hpc1(), S.hpc2(), S.hpc3(fake_steps()), S.hpc4(), S.hpc5(fake_steps5()), S.e3(3.0), S.hpc6(fake_steps()),
                                      S.hpc7(), S.hpc8(fake_steps5()), S.hpc9(fake_steps5()), S.e3r(30.0),
                                      S.hpc10({**fake_steps(), **fake_steps5()}), S.hpc11(fake_steps5()),
@@ -105,10 +113,12 @@ def fake_steps50():
                                      S.hpc47({**{key: 100.0 for key in S.UPWARD}, ("t1", "ground+3gs"): 30.0, ("t2", "ground+3gs"): 30.0}),
                                      S.hpc48({key: 100.0 for key in S.UPWARD}, {("t3", "per_node_brief+hr"): 100.0, ("t1", "zo_flood"): 300.0,
                                                                                 ("t1", "revised_all"): 100.0, ("t3", "per_node_all+hr"): 300.0}),
-                                     S.hpc49(), S.hpc50(*fake_steps50()), S.hpc51(*fake_steps51())],
+                                     S.hpc49(), S.hpc50(*fake_steps50()), S.hpc51(*fake_steps51()),
+                                     S.hpc52(), S.hpc53(*fake_steps53())],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
-                              "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48", "hpc49", "hpc50", "hpc51"])
+                              "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48", "hpc49", "hpc50", "hpc51",
+                              "hpc52", "hpc53"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -119,6 +129,7 @@ def test_sessions_are_well_formed(session):
         assert cfg.satellite_alpha == (run.satellite_alpha or 0.0)
         assert cfg.pi_ramp == (run.pi_ramp or 0.0) and cfg.served_periods == (run.served_periods or 1.0) and cfg.served_warm == run.served_warm
         assert run.expected_minutes() > 0 and run.describe().startswith(S.TASK_NAMES[run.task])
+        assert cfg.scenario == (run.scenario or "s1")
     for tuning in session.tunings:
         steps = [step for step, _ in tuning.labels]   # a whole grid, or its continuation above the largest step (hpc47)
         assert (steps in (list(S.STEPS), list(S.STEPS_WIDE), list(S.STEPS_LONG), list(S.STEPS_ZO_LONG))
@@ -131,6 +142,24 @@ def test_sessions_are_well_formed(session):
         assert item.pairs and all(a in labels and b in labels for _, a, b in item.pairs)
         assert all(session.run(a).seed == seed == session.run(b).seed for seed, a, b in item.pairs)
     assert S.DEFAULT_PI == SatConfig().pi
+
+
+def test_the_larger_constellation_is_a_switch_of_its_own():
+    """s3 doubles the planes; s1's runs, labels, partition files and resources stay as they were."""
+    assert S.run_label("t3", "all_avg", head_rows=True, seed=42) == "t3-all_avg-hr-s42"
+    assert S.run_label("t3", "all_avg", head_rows=True, seed=42, size=240) == "t3-all_avg-hr-n240-s42"
+    base, large = S.Run("x", "t2", "revised_all"), S.Run("x", "t2", "revised_all", scenario="s3")
+    assert "scenario" not in base.fields() and large.fields()["scenario"] == "s3"
+    assert base.resources() == ("trace", "task:t2", "partition:t2:base:42") and set(large.resources()).isdisjoint({"trace", "partition:t2:base:42"})
+    assert large.expected_minutes() == 2 * base.expected_minutes() and base.group() != large.group()
+    assert SatConfig(task="t2").manifest_path.name == "t2-base-s42.json"
+    cfg = SatConfig(task="t2", scenario="s3").resolve()
+    assert cfg.manifest_path.name == "t2-base-s3-s42.json" and cfg.satellites == 240 and cfg.trace_dir.name == "s3"
+    with pytest.raises(ValueError):
+        SatConfig(task="t2", scenario="s2").resolve()
+    grids, tests = S.hpc52(), S.hpc53(*fake_steps53())
+    assert all(run.scenario == "s3" and "-n240-" in run.label for run in grids.runs + tests.runs)
+    assert sum(run.label.startswith("tune-") for run in tests.runs) == 1 and len(tests.runs) == 1 + 3 * 5 * 5
 
 
 def test_the_invitation_scale_multiplies_every_class_up_to_one():

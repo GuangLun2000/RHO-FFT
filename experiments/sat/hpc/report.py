@@ -90,8 +90,9 @@ def read_run(root, run, ended=True):
         result["seconds_per_round"] = summary.get("wall_s_per_round")
     if config and not config.get("tiny"):   # the synthetic assets of a dry run have no reference hashes
         land, data = config.get("land_source"), "zonly" if run.zonly else "base"
-        expected_trace = EXPECTED["trace_sha256"].get(land)
-        expected_partition = EXPECTED["partition_sha256"].get(f"{run.task}-{data}-s{run.seed}")
+        main = getattr(run, "scenario", None) in (None, "s1")   # expected.json pins s1's trace and partitions only
+        expected_trace = EXPECTED["trace_sha256"].get(land) if main else None
+        expected_partition = EXPECTED["partition_sha256"].get(f"{run.task}-{data}-s{run.seed}") if main else None
         result["inputs"] = {"trace": None if expected_trace is None else config.get("trace_sha256") == expected_trace,
                             "partition": None if expected_partition is None else config.get("partition_sha256") == expected_partition}
     if config:

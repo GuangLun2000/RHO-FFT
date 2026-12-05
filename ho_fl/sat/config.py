@@ -17,7 +17,10 @@ CLASSES = ("B", "H", "Z")   # backbone, hybrid (GPU) and forward-only (inference
 SCENARIOS = {
     "s1": {"planes": 12, "per_plane": 10, "phasing": 1, "inclination_deg": 53.0, "altitude_km": 550.0},
     "s2": {"planes": 72, "per_plane": 22, "phasing": 1, "inclination_deg": 53.0, "altitude_km": 550.0},
+    # Twice s1's planes with s1's planes, classes and orbit (added on 2026-12-05): the scale study of training.
+    "s3": {"planes": 24, "per_plane": 10, "phasing": 1, "inclination_deg": 53.0, "altitude_km": 550.0},
 }
+TRAINED_SCENARIOS = ("s1", "s3")   # s2 serves the topology computation only
 
 # Ground stations as (latitude, longitude) in degrees. The first one is the default single station.
 GROUND_STATIONS = {
@@ -221,7 +224,8 @@ class SatConfig:
             return Path(self.manifest)
         tag = "-tiny" if self.tiny else ""
         alpha = f"-sa{self.satellite_alpha:g}" if self.satellite_alpha else ""
-        return Path(self.cache_dir) / "sat" / "manifests" / f"{self.task}{tag}-{self.data_variant}{alpha}-s{self.seed}.json"
+        scenario = "" if self.scenario == "s1" else f"-{self.scenario}"   # another constellation partitions the data anew
+        return Path(self.cache_dir) / "sat" / "manifests" / f"{self.task}{tag}-{self.data_variant}{alpha}{scenario}-s{self.seed}.json"
 
     def resolve(self):
         if self.task not in TASKS or self.scenario not in SCENARIOS:
@@ -236,8 +240,8 @@ class SatConfig:
             raise ValueError("The step-length search takes its two probes per batch from q, which has to be 2")
         if "head_rows" in self.variants and self.spec.kind != "vision":
             raise ValueError("head_rows averages the rows of a classification head; the text task has none")
-        if self.scenario != "s1":
-            raise ValueError("Training is defined on scenario s1 only; s2 is used for the topology computation")
+        if self.scenario not in TRAINED_SCENARIOS:
+            raise ValueError(f"Training is defined on scenarios {', '.join(TRAINED_SCENARIOS)}; s2 is used for the topology computation")
         if self.satellite_alpha < 0:
             raise ValueError("satellite_alpha is a positive concentration (0 keeps the default)")
         if not -1 < self.pi_ramp < 1:
