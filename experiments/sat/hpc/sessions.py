@@ -2977,6 +2977,31 @@ def hpc76(steps):
     return Session("hpc76", "星上算力慢很多", tuple(runs), (), (), notes)
 
 
+# --- hpc77: every weaker assumption at once (2026-12-05, evening, exploratory) ---------------------------------------
+HARSH = {"chip_speed": 0.5, "rf_gain": 12.0, "solar": 0.5}   # half the compute, 0.7 Mbit/s between in-plane neighbours, half the sun
+
+
+def hpc77(steps):
+    """A pessimistic satellite (exploratory): the weaker settings of hpc72, hpc73 and hpc74 at once: the GPU and
+    inference-chip satellites at half their speed, the in-plane radios at 12 dBi per end (about 0.7 Mbit/s) and half
+    the solar input. Each knob alone tests one assumption; together they test whether the effects compound, the
+    case a deployment is more likely to meet. The configurations of hpc73 (our method, hybrid by node, the static
+    version, HO-FL on a ground server with our search), the main comparison's steps (``steps`` as for hpc73);
+    RESISC45 with the head rule, EuroSAT, HumAID; test, a day, seeds 42 to 46."""
+    keys = [(task, model_key(tuned, task == "t3")) for task in CHIP_TASKS for tuned, _ in RADIO_CONFIGS]
+    missing = sorted(key for key in keys if key not in steps)
+    if missing:
+        raise KeyError(f"no server step for {missing}: give the main comparison's steps")
+    runs = [Run(run_label(task, config, head_rows=task == "t3", seed=seed, chip=HARSH["chip_speed"], rf=HARSH["rf_gain"], solar=HARSH["solar"]),
+                task, config, seed=seed, eval_split="test", head_rows=task == "t3", server_lr=steps[task, model_key(tuned, task == "t3")], **HARSH)
+            for task in CHIP_TASKS for tuned, config in RADIO_CONFIGS for seed in SEEDS]
+    notes = ("探索：三个较弱的假设同时成立。GPU 卫星和推理芯片卫星的算力减半，面内无线电每端 12 dBi（相邻卫星约 0.7 Mbit/s），太阳能输入减半。"
+             "每个旋钮单独试过（hpc72、hpc73、hpc74），这里看它们会不会叠加；部署时更可能碰到的是这种情况。",
+             "配置和 hpc73 相同（我们的方法、按节点混合、静态版、地面服务器版 HO-FL 加我们的步长搜索），用主实验的步长；RESISC45（分类头平均）、EuroSAT、HumAID；"
+             "测试集，24 个仿真小时，种子 42 到 46。")
+    return Session("hpc77", "三个较弱的假设同时成立", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
@@ -2984,4 +3009,4 @@ SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
             "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58,
             "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63, "hpc64": hpc64, "hpc65": hpc65, "hpc66": hpc66, "hpc67": hpc67,
-            "hpc68": hpc68, "hpc69": hpc69, "hpc70": hpc70, "hpc71": hpc71, "hpc72": hpc72, "hpc73": hpc73, "hpc74": hpc74, "hpc75": hpc75, "hpc76": hpc76}
+            "hpc68": hpc68, "hpc69": hpc69, "hpc70": hpc70, "hpc71": hpc71, "hpc72": hpc72, "hpc73": hpc73, "hpc74": hpc74, "hpc75": hpc75, "hpc76": hpc76, "hpc77": hpc77}
