@@ -85,7 +85,7 @@ def fake_steps5():
                                              {("t1", config): 30.0 if config in ("revised_all", "per_node_all", "backbone") else 100.0
                                               for config in ("revised_all", "per_node_all", "static_all", "backbone", "ideal")}),
                                      S.hpc47({**{key: 100.0 for key in S.UPWARD}, ("t1", "ground+3gs"): 30.0, ("t2", "ground+3gs"): 30.0}),
-                                     S.hpc48({key: 100.0 for key in S.UPWARD}, {("t3", "per_node_brief+hr"): 30.0, ("t1", "zo_flood"): 300.0,
+                                     S.hpc48({key: 100.0 for key in S.UPWARD}, {("t3", "per_node_brief+hr"): 100.0, ("t1", "zo_flood"): 300.0,
                                                                                 ("t1", "revised_all"): 100.0, ("t3", "per_node_all+hr"): 300.0})],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",

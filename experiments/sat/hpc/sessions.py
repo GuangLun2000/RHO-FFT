@@ -1998,6 +1998,7 @@ def hpc46(steps, day_steps):
 UPWARD = (("t1", "revised_all"), ("t1", "per_node_all"), ("t1", "backbone"), ("t3", "per_node_all+hr"), ("t1", "zo_flood"),
           ("t2", "zo_flood"), ("t3", "zo_flood+hr"), ("t1", "per_node_brief"), ("t1", "neighbour"))
 UPWARD_STEPS = {"zo_flood": (300.0, 1000.0)}   # zeroth-order updates are small along any useful direction: two steps up
+NEXT_STEP = {100.0: 300.0, 300.0: 1000.0, 1000.0: 3000.0}   # one step up from the largest tried, as the selection rule asks
 TEST_OF = {"revised_all": "all_avg", "per_node_all": "per_node_all_avg", "backbone": "backbone_avg"}   # how the main table runs them
 
 
@@ -2043,7 +2044,9 @@ def hpc48(steps, continued):
     """The test runs that hpc47's grids call for, seeds 42 to 46, a day: hybrid by node as in the brief on RESISC45
     (head rule) at its selected step, and every configuration of ``UPWARD`` whose step moves above 100 once the grid
     is continued (``continued``: the selection over the old grid and hpc47's steps together), at its new step. Labels
-    carry the step when it differs from the main table's. ``steps``: as in hpc44."""
+    carry the step when it differs from the main table's. Where the selection is still the largest step tried (100 for
+    hybrid by node on RESISC45, the largest of hpc47's steps for the others), one more tuning run one step up
+    (``NEXT_STEP``), as the selection rule asks; its test runs are left to a later session. ``steps``: as in hpc44."""
     if ("t3", "per_node_brief+hr") not in continued:
         raise KeyError("no selected server step for ('t3', 'per_node_brief+hr'): give the root of hpc47")
     runs = []
@@ -2059,10 +2062,22 @@ def hpc48(steps, continued):
         for seed in SEEDS:
             runs.append(Run(run_label(task, config, head_rows=rows, server_lr=continued[task, key], seed=seed), task, config, seed=seed,
                             eval_split="test", head_rows=rows, server_lr=continued[task, key]))
+    tunings, edge = [], []
+    largest = [(("t3", "per_node_brief+hr"), max(STEPS_WIDE))] + [((task, key), max(UPWARD_STEPS.get(key.replace("+hr", ""), (300.0,))))
+                                                               for task, key in UPWARD]
+    for (task, key), top in largest:
+        if continued.get((task, key)) != top:
+            continue
+        config, rows, step = key.replace("+hr", ""), key.endswith("+hr"), NEXT_STEP[top]
+        runs.append(Run(run_label(task, config, head_rows=rows, server_lr=step, prefix="tune-"), task, config, hours=TUNE_HOURS,
+                        server_lr=step, head_rows=rows))
+        tunings.append(Tuning(task, key, ((step, runs[-1].label),)))
+        edge.append(f"{task} {key}: {top:g} -> {step:g}")
     notes = ("测试集，24 个仿真小时，常规数据，种子 42 到 46。",
              "按节点混合原版在 RESISC45（分类头平均）上，用 hpc47 选出的步长。",
-             "网格往上续以后步长变了的配置：" + ("；".join(moved) if moved else "没有（往上一档都不更好，原来的步长不变）") + "。")
-    return Session("hpc48", "按节点混合原版的 RESISC45；步长往上续以后变了的配置", tuple(runs), (), (), notes)
+             "网格往上续以后步长变了的配置：" + ("；".join(moved) if moved else "没有（往上一档都不更好，原来的步长不变）") + "。",
+             "选出的步长仍是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
+    return Session("hpc48", "按节点混合原版的 RESISC45；步长往上续以后变了的配置", tuple(runs), tuple(tunings), (), notes)
 
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
