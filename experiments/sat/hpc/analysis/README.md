@@ -41,7 +41,7 @@ The session is the one a script was written for; for the few scripts without a d
 | `ablation43.py`, `fig43.py` | hpc43 | The full ablation table and figure |
 | `fresh44.py`, `fig44.py` | hpc44, hpc46 | The main comparison on the unused seeds 47 to 51 next to 42 to 46 and on all ten together: end of the day, and for the HumAID steps picked by the mean over the day also that mean; the figure of the paired leads |
 | `upward47.py` | hpc47, hpc48 | The step grids continued above 100 where the best step was the largest tried: every step's validation score and the selection |
-| `baselines.py` | hpc3, hpc5, hpc8, hpc12, hpc42, hpc47, hpc48 | Our method against every baseline, original and strengthened, with the steps and sessions behind each cell |
+| `baselines.py`, `fig_baselines.py` | hpc3, hpc5, hpc8, hpc12, hpc42, hpc47, hpc48 | Our method against every baseline, original and strengthened, with the steps and sessions behind each cell; the figure of accuracies and leads |
 | `speed.py` | main-comparison runs | The hour at which our method reaches each baseline's end-of-day accuracy, and from which it stays above it |
 | `fig_main.py`, `fig_regime.py`, `cost.py` | all | Main-comparison figure, regime figure, energy and bytes per method |
 | `gpu_hours.py` | all | GPU hours per session from a `sacct` dump (usage in its docstring) |

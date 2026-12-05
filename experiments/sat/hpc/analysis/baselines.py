@@ -25,6 +25,10 @@ ROWS = (("ideal_avg", "理想中心化（上限）", "上限"),
         ("neighbour", "只和相邻轨道面平均（DFedSat，只有强星训练）", "纯一阶"),
         ("zo_flood", "纯零阶泛洪（所有卫星只做前向，视觉任务的分类头仍反传）", "纯零阶"))
 TASKS = (("RESISC45（分类头按类别平均）", "t3-{c}-hr-s{s}"), ("EuroSAT", "t2-{c}-s{s}"), ("HumAID", "t1-{c}-s{s}"))
+# Where the grid continued above 100 moved a configuration's step (hpc47), its test runs at the new step (hpc48) replace
+# the old ones; the old runs stay in the table as an extra row.
+MOVED = {"t1": {"zo_flood": "zo_flood-lr300"}}
+OLD_ROWS = {"zo_flood": "纯零阶泛洪，网格边上的步长 100（hpc47 以前的数字）"}
 
 
 def read(pattern, config):
@@ -64,7 +68,10 @@ if __name__ == "__main__":
         print("| 方法 | 类别 | 复本 | 平均模型 | 我们的方法领先（复本） | 我们的方法领先（平均模型） | 步长 | 会话 |")
         print("| --- | --- | --- | --- | --- | --- | --- | --- |")
         ours = read(pattern, "all_avg")
-        for config, name, family in ROWS:
+        moved = MOVED.get(pattern[:2], {})
+        rows = [(moved.get(config, config), name, family) for config, name, family in ROWS]
+        rows += [(config, OLD_ROWS[config], family) for config, _, family in ROWS if config in moved]
+        for config, name, family in rows:
             replica, served, where, steps = read(pattern, config)
             print(f"| {name} | {family} | {cell(replica)} | {cell(served) if served else '没有记录'} | "
                   f"{'' if config == 'all_avg' else lead(ours[0], replica)} | {'' if config == 'all_avg' or not served else lead(ours[1], served)} | "

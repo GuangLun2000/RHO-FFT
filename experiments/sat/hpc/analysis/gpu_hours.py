@@ -17,6 +17,7 @@ for line in open(sys.argv[1]):
 named, owner = {}, {}
 for out in sorted(RESULTS.glob("*/slurm/rho-fft-hpc-*.out")):   # a job's output can be copied into several sessions:
     job = out.stem[len("rho-fft-hpc-"):]                         # its first line names the session it ran
+    job = job.removesuffix("_4294967294")                        # a job outside an array: Slurm writes NO_VAL for %a
     first = out.read_text(errors="replace").split("\n", 1)[0]
     found = re.search(r"session (\S+) ->", first)
     owner.setdefault(job, found.group(1) if found else out.parent.parent.name)
