@@ -1,15 +1,14 @@
 #!/bin/bash -l
 # One HPC session on one Zenith node (8 x AMD MI355X, 128 cores): experiments/sat/hpc/launch.py with 3 runs per GPU.
 #
-#   sbatch --export=SESSION=hpc1,RUN=<session root>,CODE=<code dir> --time=03:00:00 \
+#   sbatch --export=SESSION=hpc1,RUN=<session root>,BUNDLE=<git bundle of the code> --time=03:00:00 \
 #          --output=<project dir>/logs/%x-%j.out experiments/sat/hpc/zenith.sbatch
 #
 # Optional: PER_GPU (default 3), ONLY (run labels joined by "+": sbatch --export splits its own list at commas),
-# TUNED_FROM (hpc2: root of the hpc1 session),
-# PREVIOUS (root of an earlier session whose runs this one repeats; the report compares them), W, ENV, CACHE.
-# A smaller pre-flight on one GPU: sbatch --gres=gpu:1 -c 16 --export=...,ONLY=<labels> ... (the options override
-# the lines below). Charge: GPUs x wall time. Ask the research lead before a job of more than 4 GPU-hours on Zenith;
-# the launcher's "plan" command prints the estimate.
+# TUNED_FROM (hpc2: root of the hpc1 session), PREVIOUS (root of an earlier session whose runs this one repeats; the
+# report compares them), W, WHEELS, UV, CACHE. A pre-flight on one GPU: sbatch --gres=gpu:1 -c 16 --export=...,ONLY=...
+# (the options override the lines below). Charge: GPUs x wall time; ask the research lead before a job of more than
+# 4 GPU-hours on Zenith (the launcher's "plan" command prints the estimate).
 #SBATCH -J rho-fft-hpc
 #SBATCH -A CAM-P2-ZENITH-GPU
 #SBATCH -p mi355x
@@ -22,8 +21,9 @@
 set -u
 module purge 2>/dev/null || true
 W=${W:-/rds/project/rds-w5du0T8znkc/hc663/rho-fft}
-CODE=${CODE:-$W/code}
-ENV=${ENV:-$W/envs/rho-fft-rocm}
+BUNDLE=${BUNDLE:-$W/code.bundle}
+WHEELS=${WHEELS:-$W/wheels}
+UV=${UV:-$W/tools/uv}
 CACHE=${CACHE:-$W/cache}
 : "${SESSION:?SESSION is not set}" "${RUN:?RUN is not set}"
 # Every cache a run may write stays in the project directory, never in home.
@@ -31,13 +31,27 @@ export HF_HOME="$W/tools/hf-home" TORCH_HOME="$W/tools/torch-home" XDG_CACHE_HOM
        MIOPEN_USER_DB_PATH="$W/tools/miopen" MIOPEN_CUSTOM_CACHE_DIR="$W/tools/miopen" TRITON_CACHE_DIR="$W/tools/triton"
 export HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1 PYTHONUTF8=1
 mkdir -p "$MIOPEN_USER_DB_PATH" "$TRITON_CACHE_DIR" "$XDG_CACHE_HOME" "$RUN"
-cd "$CODE"
-echo "job ${SLURM_JOB_ID:-?} on $(hostname) at $(date -Is); code $(git rev-parse --short HEAD 2>/dev/null); session $SESSION -> $RUN; gpus ${SLURM_GPUS_ON_NODE:-?}"
-# 1. The Python environment and the data cache go into node memory first: one parallel pass over the project
-#    storage instead of every worker reading torch's libraries from it at about 67 MB/s (see stage.py).
+echo "job ${SLURM_JOB_ID:-?} on $(hostname) at $(date -Is); session $SESSION -> $RUN; gpus ${SLURM_GPUS_ON_NODE:-?}"
+# 1. Code, Python environment and data cache go into node memory first. On the project storage every file lookup
+#    is slow (about 150 ms per file on 2026-12-04; importing torch from an environment there took minutes per
+#    process, and three processes at once did not finish in twelve minutes). So nothing with many small files is
+#    read from it: the code comes from one git bundle, the environment is installed from a folder of wheels (one
+#    large file per package, the exact versions of the environment of 2026-12-04), and the cache, which has few
+#    and large files, is copied in parallel (stage.py).
 STAGE=/dev/shm/rho-fft-${SLURM_JOB_ID:-$$}
+mkdir -p "$STAGE"
 trap 'rm -rf "$STAGE"' EXIT
-/usr/bin/python3.11 experiments/sat/hpc/stage.py --threads 32 "$ENV" "$STAGE/env" "$CACHE" "$STAGE/cache" || { echo "staging failed"; exit 1; }
+started=$(date +%s)
+git clone -q "$BUNDLE" "$STAGE/code" || { echo "cloning $BUNDLE failed"; exit 1; }
+cd "$STAGE/code"
+echo "code $(git rev-parse --short HEAD) from $BUNDLE ($(( $(date +%s) - started )) s)"
+"$UV" venv -q "$STAGE/env" --python /usr/bin/python3.11 \
+  && UV_CACHE_DIR="$STAGE/uv-cache" UV_LINK_MODE=copy "$UV" pip install -q --python "$STAGE/env/bin/python" --offline --no-index --no-deps \
+       --find-links "$WHEELS" -r "$WHEELS/requirements.txt" || { echo "installing the environment from $WHEELS failed"; exit 1; }
+echo "environment installed from $WHEELS ($(( $(date +%s) - started )) s)"
+/usr/bin/python3.11 experiments/sat/hpc/stage.py --threads 32 "$CACHE" "$STAGE/cache" || { echo "staging the cache failed"; exit 1; }
+rm -rf "$STAGE/uv-cache"
+echo "code, environment and cache in memory after $(( $(date +%s) - started )) s"
 # 2. The session.
 "$STAGE/env/bin/python" experiments/sat/hpc/launch.py run --session "$SESSION" --root "$RUN" --cache-dir "$STAGE/cache" \
       --gpus "${SLURM_GPUS_ON_NODE:-8}" --per-gpu "${PER_GPU:-3}" ${TUNED_FROM:+--tuned-from "$TUNED_FROM"} \

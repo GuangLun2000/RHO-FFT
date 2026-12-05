@@ -14,7 +14,7 @@ would go to start-up.
 | `report.py` | The Chinese report for the research lead, built from the run directories alone (`report.md`, `report.json`) |
 | `prefetch.py` | Downloads the pinned data and models on a login node (compute nodes are offline) |
 | `zenith.sbatch` | The Slurm job: one Zenith node, 8 GPUs, 3 runs per GPU |
-| `stage.py` | At the start of a job: copies the Python environment and the data cache into node memory, many files at once (the project storage reads at about 67 MB/s per stream) |
+| `stage.py` | At the start of a job: copies the data cache into node memory, many files at once (the project storage reads at about 67 MB/s per stream) |
 | `monitor.py` | Runs on this machine: copies the session from the server every minute and shows how far it is (runs done, what each GPU runs, time left) |
 
 ## Sessions
@@ -38,13 +38,16 @@ measured yet.
 
 ## How a session runs
 
-1. **Code.** Commit locally. Then bring the commit to the code directory on the server, either by pushing to GitHub
-   and running `git pull` there, or by rsyncing the committed tree. Either way, every run records the commit.
+1. **Code and environment.** Commit locally, then copy a git bundle of the commit to the server
+   (`git bundle create code.bundle HEAD main`, one file). The job clones the code from it into node memory.
+   The Python environment is installed in node memory as well, from a folder of wheels on the project
+   storage: one file per package, at the exact versions of the environment of 2026-12-04. On that storage
+   every file lookup takes about 150 ms, so nothing with many small files is read from it during a job.
 2. **Data.** Once per task, on the login node:
    `python experiments/sat/hpc/prefetch.py --cache-dir <cache> --tasks t1,t2`.
 3. **Job.**
    ```
-   sbatch --export=SESSION=hpc1,RUN=<root>,CODE=<code> --time=02:00:00 --output=<logs>/%x-%j.out experiments/sat/hpc/zenith.sbatch
+   sbatch --export=SESSION=hpc1,RUN=<root>,BUNDLE=<code.bundle> --time=03:00:00 --output=<logs>/%x-%j.out experiments/sat/hpc/zenith.sbatch
    ```
    Ask the research lead before a job of more than 4 GPU-hours. A whole node is 8 GPU-hours per hour.
 4. **Following it.** On this machine, with the SSH master open:
