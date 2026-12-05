@@ -78,10 +78,13 @@ TASKS = {
     # and client step, the cuts at the same quarters of the depth, a nominal forward time 3.5 times ViT-B's (its FLOPs).
     "t5": Task("t5", "text", "qwen3b", "humaid", 36, (9, 18, 27, 36), 1e-5, 0.08, max_length=192),
     "t6": Task("t6", "vision", "vitl", "resisc45", 24, (6, 12, 18, 24), 1e-4, 0.035),
+    # T7: HumAID on Qwen2.5-0.5B (24 blocks), the small end of the scan of T1's family; nominal forward time in proportion
+    # to the parameters outside the embeddings (0.36 of Qwen2.5-1.5B's 1.31 billion)
+    "t7": Task("t7", "text", "qwen05b", "humaid", 24, (6, 12, 18, 24), 1e-5, 0.011, max_length=192),
 }
 # Trainable parameters of the real models: (LoRA parameters per block, parameters of the head). A run takes its
 # sizes from the loaded model; these are for tables that are computed without loading one.
-NOMINAL_PARAMETERS = {"t1": (38912, 0), "t2": (24576, 7690), "t3": (24576, 34605), "t4": (53248, 0), "t5": (51200, 0), "t6": (32768, 46125)}
+NOMINAL_PARAMETERS = {"t1": (38912, 0), "t2": (24576, 7690), "t3": (24576, 34605), "t4": (53248, 0), "t5": (51200, 0), "t6": (32768, 46125), "t7": (22528, 0)}
 
 # The same tasks on the synthetic assets of ``ho_fl.sat.testing``: 12-block models, so the cut table is T2's.
 TINY_TASKS = {
@@ -91,6 +94,7 @@ TINY_TASKS = {
     "t4": Task("t4", "text", "opt", "humaid", 12, (3, 6, 9, 12), 1e-5, 0.08, max_length=32),
     "t5": Task("t5", "text", "opt", "humaid", 12, (3, 6, 9, 12), 1e-5, 0.08, max_length=32),
     "t6": Task("t6", "vision", "vit", "resisc45", 12, (3, 6, 9, 12), 1e-4, 0.035),
+    "t7": Task("t7", "text", "opt", "humaid", 12, (3, 6, 9, 12), 1e-5, 0.011, max_length=32),
 }
 
 

@@ -11,7 +11,7 @@ and what else differs (server step, seed, invitation probability of the backbone
 from dataclasses import dataclass, field
 
 TASK_NAMES = {"t1": "HumAID", "t2": "EuroSAT", "t3": "RESISC45", "t4": "HumAID（SmolLM3-3B）", "t5": "HumAID（Qwen2.5-3B）",
-              "t6": "RESISC45（ViT-L/16）"}
+              "t6": "RESISC45（ViT-L/16）", "t7": "HumAID（Qwen2.5-0.5B）"}
 DEFAULT_PI = {"B": 0.5, "H": 0.125, "Z": 0.1}   # SatConfig's invitation probabilities (brief v2, section 1.2)
 DEFAULT_SLOWDOWN = {"B": 1.0, "H": 30.0, "Z": 150.0}   # compute time relative to a backbone satellite (config.CLASS_SPECS)
 
@@ -113,6 +113,7 @@ MINUTES_PER_DAY = {"t1": 16.0, "t2": 4.5, "t3": 5.0}   # measured in hpc1 (2026-
 MINUTES_PER_DAY["t4"] = 2 * MINUTES_PER_DAY["t1"]       # a model twice the size (not measured yet)
 MINUTES_PER_DAY["t5"] = MINUTES_PER_DAY["t4"]           # Qwen2.5-3B: SmolLM3-3B's depth and size (not measured)
 MINUTES_PER_DAY["t6"] = 3.5 * MINUTES_PER_DAY["t3"]     # ViT-L/16: about 3.5 times ViT-B's FLOPs (not measured)
+MINUTES_PER_DAY["t7"] = 0.5 * MINUTES_PER_DAY["t1"]     # Qwen2.5-0.5B (not measured; evaluation does not shrink in proportion)
 SLOWER = {"zo_flood": 2.8, "per_node_brief": 2.8, "zo_flood_nozo": 2.0}   # most participants run forward passes along random directions
 EVALUATES_TWELVE = {"neighbour": {"t1": 3.0, "t2": 2.0, "t3": 2.0}}     # twelve replicas to evaluate instead of one
 
@@ -2678,7 +2679,7 @@ def hpc67(chosen, seeds=SEEDS, warmup=()):
 
 
 # --- hpc68 and hpc69: larger models on both kinds of task (2026-12-05, evening, exploratory) ---------------------------
-MODEL_TASKS = ("t5", "t6")   # HumAID on Qwen2.5-3B, RESISC45 on ViT-L/16 (config.TASKS)
+MODEL_TASKS = ("t5", "t6", "t7")   # HumAID on Qwen2.5-3B, RESISC45 on ViT-L/16, HumAID on Qwen2.5-0.5B (config.TASKS)
 # (configuration whose grid selects the step, configuration of the test runs)
 MODEL_CONFIGS = (("revised_all", "all_avg"), ("backbone", "backbone_avg"), ("per_node_all", "per_node_all_avg"), ("ideal", "ideal_avg"))
 
@@ -2688,10 +2689,11 @@ def model_key(config, rows):
 
 
 def hpc68():
-    """Server-step grids on two larger models, one per kind of task (exploratory). HumAID on Qwen2.5-3B (36 blocks):
-    T1's model family at SmolLM3-3B's depth, so that the tie of the three in-orbit methods on SmolLM3-3B (hpc55) can be
-    told apart from the family of the model. RESISC45 on ViT-L/16 (24 blocks, about 3.5 times ViT-B's compute) with
-    the head rule: whether the lead on the main vision task holds on a larger backbone. Our method, the strong
+    """Server-step grids on other model sizes (exploratory). HumAID on Qwen2.5-3B (36 blocks): T1's model family at
+    SmolLM3-3B's depth, so that the tie of the three in-orbit methods on SmolLM3-3B (hpc55) can be told apart from the
+    family of the model; HumAID on Qwen2.5-0.5B (24 blocks), the small end of the same family. RESISC45 on ViT-L/16
+    (24 blocks, about 3.5 times ViT-B's compute) with the head rule: whether the lead on the main vision task holds on
+    a larger backbone. Our method, the strong
     satellites alone, hybrid by node under HO-FL's rule and the ideal (the configurations of hpc54 without zeroth-order
     flooding); validation, 12 simulated hours, seed 42, steps 1 to 300. hpc69 tests at the selected steps."""
     runs, tunings = [], []
@@ -2704,11 +2706,12 @@ def hpc68():
                                 server_lr=step, head_rows=rows))
                 labels.append((step, runs[-1].label))
             tunings.append(Tuning(task, model_key(config, rows), tuple(labels)))
-    notes = ("探索：两个更大的模型，每种任务一个。HumAID 换成 Qwen2.5-3B（36 层，和 HumAID 主实验的 Qwen2.5-1.5B 同一个系列，和 SmolLM3-3B 一样深），"
-             "用来分开 SmolLM3-3B 上三种在轨方法打平是因为模型大还是因为模型系列；RESISC45 换成 ViT-L/16（24 层，计算量约为 ViT-B 的 3.5 倍，分类头按类别平均），"
+    notes = ("探索：换模型大小。HumAID 换成 Qwen2.5-3B（36 层，和 HumAID 主实验的 Qwen2.5-1.5B 同一个系列，和 SmolLM3-3B 一样深），"
+             "用来分开 SmolLM3-3B 上三种在轨方法打平是因为模型大还是因为模型系列；HumAID 也换成同系列最小的 Qwen2.5-0.5B（24 层）；"
+             "RESISC45 换成 ViT-L/16（24 层，计算量约为 ViT-B 的 3.5 倍，分类头按类别平均），"
              "看主视觉任务上的领先在更大的骨干上还在不在。数据、划分、客户端步长和对应的主任务相同，分界在层数的 1/4、1/2、3/4。",
              "选服务器步长：验证集，12 个仿真小时，种子 42，步长 1 到 300。我们的方法、只让强星训练、按节点混合（HO-FL 的一阶规则、步长搜索）、理想中心化。hpc69 用选出的步长测试。")
-    return Session("hpc68", "更大的模型（Qwen2.5-3B、ViT-L/16）：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+    return Session("hpc68", "换模型大小（Qwen2.5-3B、Qwen2.5-0.5B、ViT-L/16）：选服务器步长", tuple(runs), tuple(tunings), (), notes)
 
 
 def hpc69(steps68, top68, seeds=SEEDS):
@@ -2734,10 +2737,10 @@ def hpc69(steps68, top68, seeds=SEEDS):
                                 server_lr=step, head_rows=rows))
                 tunings.append(Tuning(task, key, ((step, runs[-1].label),)))
                 edge.append(f"{task} {key}: {top68[task, key]:g} -> {step:g}")
-    notes = (f"探索：HumAID（Qwen2.5-3B）和 RESISC45（ViT-L/16，分类头按类别平均），测试集，24 个仿真小时，种子 {seeds[0]} 到 {seeds[-1]}，"
+    notes = (f"探索：HumAID（Qwen2.5-3B、Qwen2.5-0.5B）和 RESISC45（ViT-L/16，分类头按类别平均），测试集，24 个仿真小时，种子 {seeds[0]} 到 {seeds[-1]}，"
              "用 hpc68 选出的步长；在轨的配置同时评估一个轨道周期的平均模型。",
              "选出的步长是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
-    return Session("hpc69", "更大的模型（Qwen2.5-3B、ViT-L/16）：测试", tuple(runs), tuple(tunings), (), notes)
+    return Session("hpc69", "换模型大小（Qwen2.5-3B、Qwen2.5-0.5B、ViT-L/16）：测试", tuple(runs), tuple(tunings), (), notes)
 
 
 # --- hpc70 and hpc71: a constellation half the size (2026-12-05, evening) ---------------------------------------------

@@ -594,9 +594,11 @@ def test_the_larger_models_are_tasks_of_their_own():
     assert (t6.kind, t6.dataset, t6.lr) == (t3.kind, t3.dataset, t3.lr) and t6.ladder == (6, 12, 18, 24) and t6.model in VISION_MODELS
     assert SOURCES[t6.model][0].startswith("google/vit-large") and {"t5", "t6"} <= set(TINY_TASKS) and {"t5", "t6"} <= set(NOMINAL_PARAMETERS)
     grids = S.hpc68()
-    assert len(grids.runs) == 2 * 4 * len(S.STEPS_LONG) and all(run.head_rows == (run.task == "t6") for run in grids.runs)
+    t7 = TASKS["t7"]
+    assert (t7.kind, t7.dataset, t7.lr, t7.max_length) == (t1.kind, t1.dataset, t1.lr, t1.max_length) and EXTRA_TEXT_MODELS[t7.model][2] == 24
+    assert len(grids.runs) == 3 * 4 * len(S.STEPS_LONG) and all(run.head_rows == (run.task == "t6") for run in grids.runs)
     tests = S.hpc69(*fake_steps_from(grids, ("t6", "ideal+hr")))
-    assert len(tests.runs) == 2 * 4 * 5 + 1 and [run.label for run in tests.runs if run.label.startswith("tune-")] == ["tune-t6-ideal-hr-lr1000"]
+    assert len(tests.runs) == 3 * 4 * 5 + 1 and [run.label for run in tests.runs if run.label.startswith("tune-")] == ["tune-t6-ideal-hr-lr1000"]
 
 
 def test_the_extra_text_loader_matches_upstream(tmp_path, monkeypatch):

@@ -16,6 +16,8 @@ EXTRA_TEXT_MODELS = {
     # Qwen2.5-3B (added on 2026-12-05): T1's model family at SmolLM3-3B's depth (36 blocks), so that a result on the
     # larger text model can be told apart from the family of the model.
     "qwen3b": ("Qwen/Qwen2.5-3B", "3aab1f1954e9cc14eb9509a215f9e5ca08227a9b", 36, [9, 18, 27], QwenPartition),
+    # Qwen2.5-0.5B (added on 2026-12-05): the same family a third the size of T1's, the small end of the same scan
+    "qwen05b": ("Qwen/Qwen2.5-0.5B", "060db6499f32faf8b98477b0a26969ef7d8b9987", 24, [6, 12, 18], QwenPartition),
 }
 
 
