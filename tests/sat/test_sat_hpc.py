@@ -261,6 +261,9 @@ def test_the_larger_model_diagnosis_adds_only_new_runs():
     assert "zo_zeroed" in nosearch.fields()["variant"] and "orbit_avg" in nosearch.fields()["variant"]
     tests = S.hpc67({("t4", "all_avg"): 55.0, ("t4", "all_nosearch_avg"): 100.0})
     assert len(tests.runs) == 10 and {run.label for run in tests.runs} >= {"t4-all_avg-lr55-s42", "t4-all_nosearch_avg-lr100-s46"}
+    warm = S.hpc67({("t4", "all_avg"): 55.0}, warm={("t4", "all_avg"): 100.0, ("t1", "per_node_all_avg"): 30.0})
+    assert len(warm.runs) == 15 and {"t4-all_avg-lr55-s42", "t4-all_avg-wu3-lr100-s42", "t1-per_node_all_avg-wu3-lr30-s46"} <= {run.label for run in warm.runs}
+    assert all((run.warmup_h == S.WARMUP_H) == ("-wu3-" in run.label) for run in warm.runs)
 
 
 def test_the_server_step_warmup_is_off_by_default():

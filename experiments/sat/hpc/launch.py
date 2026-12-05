@@ -247,8 +247,11 @@ def build_session(name, tuned_from=None):
         return S.hpc58(steps_given(tuned_from, grids), top)
     if name == "hpc67":
         if not tuned_from or not str(tuned_from).endswith(".json"):
-            raise SystemExit("hpc67 takes the steps of the configurations to test from a JSON file ({\"t4|<test configuration>\": step})")
-        return S.hpc67({tuple(key.split("|")): value for key, value in json.loads(Path(tuned_from).read_text()).items()})
+            raise SystemExit("hpc67 takes the steps of the configurations to test from a JSON file ({\"<task>|<test configuration>[+wu]\": step}; "
+                             "+wu: with the server-step warm-up)")
+        given = {tuple(key.split("|")): value for key, value in json.loads(Path(tuned_from).read_text()).items()}
+        return S.hpc67({key: value for key, value in given.items() if not key[1].endswith("+wu")},
+                       warm={(task, config[:-3]): value for (task, config), value in given.items() if config.endswith("+wu")})
     if name == "hpc65":
         if not tuned_from or "+" in str(tuned_from):
             raise SystemExit("hpc65 takes its server steps from hpc64: give --tuned-from <root of the hpc64 session>, or a JSON file of its selections")

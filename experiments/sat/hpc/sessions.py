@@ -2663,17 +2663,24 @@ def hpc66():
     return Session("hpc66", "SmolLM3-3B 上为什么只打平：更细的步长网格、去掉搜索的延伸、步长预热", tuple(runs), tuple(tunings), (), notes)
 
 
-def hpc67(chosen, seeds=SEEDS, warmup=()):
+def hpc67(chosen, seeds=SEEDS, warm=None):
     """The test runs that hpc66 calls for: HumAID on SmolLM3-3B, test split, 24 simulated hours, ``seeds``, served
     average too; ``chosen``: ``{("t4", test configuration): step}``, the configurations whose step the union of
     hpc54's and hpc66's grids selects differently from hpc54 alone, and our method without the search's extension at
-    the step its grid selects. Paired with hpc55 (and hpc60 on the fresh seeds)."""
-    runs = [Run(run_label(task, config, server_lr=step, seed=seed, warmup_h=WARMUP_H if (task, config) in warmup else None), task, config,
-                seed=seed, eval_split="test", server_lr=step, warmup_h=WARMUP_H if (task, config) in warmup else None)
+    the step its grid selects; ``warm``: ``{(task, test configuration): step}`` of runs whose server step is reached
+    over the first WARMUP_H simulated hours, at the step the warm-up grid selects. Paired with hpc55 (and hpc60 on
+    the fresh seeds) and, on HumAID, with the main comparison."""
+    warm = warm or {}
+    runs = [Run(run_label(task, config, server_lr=step, seed=seed), task, config, seed=seed, eval_split="test", server_lr=step)
             for (task, config), step in sorted(chosen.items()) for seed in seeds]
-    notes = ("诊断，不在实现说明 10.2 节的规则里：HumAID（SmolLM3-3B），测试集，24 个仿真小时，种子 " + f"{seeds[0]} 到 {seeds[-1]}，"
-             "用 hpc54 和 hpc66 两个网格合起来选出的步长（只跑选出的步长变了的配置），和去掉搜索延伸的我们的方法。",
-             "步长：" + "；".join(f"{config} {step:g}" for (_, config), step in sorted(chosen.items())) + "。")
+    runs += [Run(run_label(task, config, server_lr=step, seed=seed, warmup_h=WARMUP_H), task, config, seed=seed, eval_split="test",
+                 server_lr=step, warmup_h=WARMUP_H)
+             for (task, config), step in sorted(warm.items()) for seed in seeds]
+    notes = ("诊断，不在实现说明 10.2 节的规则里：测试集，24 个仿真小时，种子 " + f"{seeds[0]} 到 {seeds[-1]}，"
+             "HumAID（SmolLM3-3B）用 hpc54 和 hpc66 两个网格合起来选出的步长（只跑选出的步长变了的配置），和去掉搜索延伸的我们的方法；"
+             f"另有服务器步长在头 {WARMUP_H:g} 个仿真小时里线性升到设定值（预热）的运行，用预热网格选出的步长。",
+             "步长：" + "；".join(f"{TASK_NAMES[task]} {config} {step:g}" for (task, config), step in sorted(chosen.items()))
+             + ("；预热：" + "；".join(f"{TASK_NAMES[task]} {config} {step:g}" for (task, config), step in sorted(warm.items())) if warm else "") + "。")
     return Session("hpc67", "SmolLM3-3B 上为什么只打平：测试", tuple(runs), (), (), notes)
 
 
