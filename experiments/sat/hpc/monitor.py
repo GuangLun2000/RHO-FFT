@@ -66,11 +66,14 @@ def sync(host, remote, local, job_log):
         except OSError:
             return False
         shell = " ".join(SSH)
-        subprocess.run(["rsync", "-a", "--exclude", "_tiny/", "--exclude", "*.tmp", "-e", shell, f"{host}:{remote.rstrip('/')}/", str(local) + "/"],
-                       capture_output=True, text=True, timeout=600)
-        if job_log:
-            (local / "slurm").mkdir(exist_ok=True)
-            subprocess.run(["rsync", "-a", "-e", shell, f"{host}:{job_log}", str(local / "slurm") + "/"], capture_output=True, text=True, timeout=120)
+        try:
+            subprocess.run(["rsync", "-a", "--exclude", "_tiny/", "--exclude", "*.tmp", "-e", shell, f"{host}:{remote.rstrip('/')}/", str(local) + "/"],
+                           capture_output=True, text=True, timeout=600)
+            if job_log:
+                (local / "slurm").mkdir(exist_ok=True)
+                subprocess.run(["rsync", "-a", "-e", shell, f"{host}:{job_log}", str(local / "slurm") + "/"], capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            return False   # the server did not answer in time: the next round copies again
     return True
 
 
@@ -78,20 +81,28 @@ def job_state(host, job):
     """The state of a job, or of all tasks of a job array (one per shard): RUNNING while any task runs."""
     if not job:
         return None
-    command = (f"squeue -h -j {job} -o '%T|%M|%l|%N' 2>/dev/null; echo '--'; "
-               f"sacct -X -n -P -j {job} -o State,Elapsed,NodeList 2>/dev/null")
-    done = subprocess.run([*SSH, host, command], capture_output=True, text=True, timeout=60)
+    def ask(command):
+        try:
+            return subprocess.run([*SSH, host, command], capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:   # a busy controller or accounting database: try again next round
+            return None
+
+    done = ask(f"squeue -h -j {job} -o '%T|%M|%l|%N' 2>/dev/null")
+    if done is None:
+        return {"state": "NO ANSWER"}
     if done.returncode == 255:
         return {"state": "NO CONNECTION"}
-    live, _, history = done.stdout.partition("--")
-    rows = [(line.split("|") + ["", "", "", ""])[:4] for line in live.strip().splitlines() if line.strip()]
+    rows = [(line.split("|") + ["", "", "", ""])[:4] for line in done.stdout.strip().splitlines() if line.strip()]
     if rows:
         states = [row[0] for row in rows]
         state = "RUNNING" if "RUNNING" in states else states[0]
         nodes = ",".join(sorted({row[3] for row in rows if row[3]}))
         return {"state": state, "elapsed": max(row[1] for row in rows), "limit": rows[0][2], "node": nodes,
                 "tasks": f"{states.count('RUNNING')}/{len(states)}" if len(states) > 1 else None}
-    past = [(line.split("|") + ["", "", ""])[:3] for line in history.strip().splitlines() if line.strip()]
+    done = ask(f"sacct -X -n -P -j {job} -o State,Elapsed,NodeList 2>/dev/null")   # only once the job has left the queue
+    if done is None:
+        return {"state": "NO ANSWER"}
+    past = [(line.split("|") + ["", "", ""])[:3] for line in done.stdout.strip().splitlines() if line.strip()]
     if past:
         states = [row[0].split()[0] for row in past]
         state = "COMPLETED" if all(item == "COMPLETED" for item in states) else next(item for item in states if item != "COMPLETED")
