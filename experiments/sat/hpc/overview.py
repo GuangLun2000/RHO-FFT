@@ -25,14 +25,17 @@ COLOURS = {"ideal": ("#f47230", "s", "-"), "backbone": ("#00b894", "^", "-"), "b
            "revised_noz": ("#34495e", "1", ":"), "per_node_brief": ("#ec4647", "*", "--"), "per_node": ("#ec4647", "*", "-"),
            "static": ("#9a8700", "h", "-"), "static_nosearch": ("#9a8700", "h", ":"), "revised_ztop": ("#8e44ad", "8", "-."),
            "ground": ("#666666", "H", "-"), "ground_fill": ("#999999", "H", "--"), "neighbour": ("#8c564b", "d", "-"),
-           "revised_restart90": ("#c0392b", "P", "-"), "revised_trend": ("#16a085", "D", "-")}
+           "revised_restart90": ("#c0392b", "P", "-"), "revised_trend": ("#16a085", "D", "-"), "ground_revised": ("#333333", "H", "-."),
+           "revised_hmore": ("#3d2a99", "X", "--"), "revised_hless": ("#9d8cf0", "X", "--"), "revised_hless2": ("#c9c0f7", "X", "--")}
 SHORT = {"ideal": "Ideal centralised", "backbone": "Backbone only", "backbone_mom90": "Backbone only + momentum 0.9", "zo_flood": "ZO flooding",
          "full": "Full method (brief rule)", "revised": "Revised (step search)", "revised_nosearch": "Revised, no search",
          "revised_fixed90": "Revised, momentum 0.9", "fo_only": "No zeroth order", "revised_noz": "Revised, no forward-only sats",
          "per_node_brief": "Hybrid by node (HDO)", "per_node": "Hybrid by node, revised rules", "static": "Static cuts",
          "static_nosearch": "Static cuts, no search", "revised_ztop": "Forward-only sats train top blocks*", "ground": "Ground server (HO-FL)",
          "revised_restart90": "Revised, momentum 0.9 + restart", "revised_trend": "Revised, search along the average step",
-         "ground_fill": "Ground server, filled up", "neighbour": "Neighbour averaging (DFedSat)"}
+         "ground_fill": "Ground server, filled up", "neighbour": "Neighbour averaging (DFedSat)",
+         "ground_revised": "Ground server, revised rules", "revised_hmore": "Revised, GPU sats one memory step more",
+         "revised_hless": "Revised, GPU sats one memory step less", "revised_hless2": "Revised, GPU sats two memory steps less"}
 
 
 def launched_step(root):
@@ -45,7 +48,8 @@ def sessions(results):
     """``{name: (session, data)}`` for every session folder under ``results`` that can be built."""
     found = {}
     roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10",
-                                               "hpc11", "hpc12", "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18")}
+                                               "hpc11", "hpc12", "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20",
+                                               "hpc21")}
     builders = {"hpc1": lambda: S.hpc1(), "hpc2": lambda: S.hpc2(), "hpc4": lambda: S.hpc4(),
                 "hpc3": lambda: S.hpc3(R.steps_from(roots["hpc2"], S.hpc2())),
                 "hpc5": lambda: S.hpc5({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
@@ -58,7 +62,9 @@ def sessions(results):
                 "hpc12": lambda: S.hpc12(R.steps_from(roots["hpc11"], S.hpc11(R.steps_from(roots["hpc4"], S.hpc4())))),
                 "hpc13": lambda: S.hpc13(), "hpc14": lambda: S.hpc14(R.steps_from(roots["hpc13"], S.hpc13())),
                 "hpc15": lambda: S.hpc15(), "hpc16": lambda: S.hpc16(R.steps_from(roots["hpc15"], S.hpc15())),
-                "hpc17": lambda: S.hpc17(R.steps_from(roots["hpc4"], S.hpc4())), "hpc18": lambda: S.hpc18(R.steps_from(roots["hpc4"], S.hpc4()))}
+                "hpc17": lambda: S.hpc17(R.steps_from(roots["hpc4"], S.hpc4())), "hpc18": lambda: S.hpc18(R.steps_from(roots["hpc4"], S.hpc4())),
+                "hpc19": lambda: S.hpc19(), "hpc20": lambda: S.hpc20(R.steps_from(roots["hpc19"], S.hpc19())),
+                "hpc21": lambda: S.hpc21(R.steps_from(roots["hpc4"], S.hpc4()))}
     for name, root in roots.items():
         if not (root / "runs").exists():
             continue
@@ -198,7 +204,7 @@ def bars(plt, rows, title, path, label_of=lambda row: SHORT.get(row["config"], r
     return {label_of(row): (row["final"]["mean"], row["final"]["sd"], row["done"]) for row in rows}
 
 
-MAIN_SOURCES = ("hpc3", "hpc5", "hpc8", "hpc10", "hpc12", "hpc16", "hpc17", "hpc18")      # one simulated day, test split: the seeds of a configuration may come from several
+MAIN_SOURCES = ("hpc3", "hpc5", "hpc8", "hpc10", "hpc12", "hpc16", "hpc17", "hpc18", "hpc20", "hpc21")      # one simulated day, test split: the seeds of a configuration may come from several
 OURS = ("revised", "revised_restart90", "revised_trend")
 
 
@@ -527,7 +533,7 @@ def headline_figure(plt, found, out):
     # (d) ways of aggregating, RESISC45 with the head rule
     axis = axes[3]
     rows = []
-    for config in ("ideal", "revised", "ground+3gs", "ground", "per_node", "backbone", "neighbour"):
+    for config in ("ideal", "revised", "ground_revised+3gs", "ground_revised", "ground+3gs", "ground", "per_node", "backbone", "neighbour"):
         entry = table.get(("t3", config, True)) or (table.get(("t3", config, False)) if config == "neighbour" else None)
         if entry and len(entry["seeds"]) >= 2:
             values = [100 * result["final"] for result in entry["seeds"].values()]
@@ -537,7 +543,8 @@ def headline_figure(plt, found, out):
         colour = COLOURS.get(config.split("+")[0], ("#444444",))[0]
         axis.barh(index, mean, xerr=sd, color=colour, alpha=0.9, capsize=2)
         axis.text(mean + sd + 0.6, index, f"{mean:.1f}", va="center", fontsize=7)
-    names = {"ground": "Ground server, 1 station (HO-FL)", "ground+3gs": "Ground server, 3 stations"}
+    names = {"ground": "Ground server, 1 station (HO-FL)", "ground+3gs": "Ground server, 3 stations (HO-FL)",
+             "ground_revised": "Ground server, 1 station, revised rules", "ground_revised+3gs": "Ground server, 3 stations, revised rules"}
     axis.set_yticks(range(len(rows)))
     axis.set_yticklabels([names.get(config, SHORT.get(config, config)) for config, _, _ in rows], fontsize=7)
     axis.set_xlim(max(0, min(mean for _, mean, _ in rows) - 10), 100)
@@ -559,8 +566,8 @@ def day_runs(found, keep):
             continue
         session, data = found[name]
         for run in session.runs:
-            if run.hours != 24.0 or run.eval_split != "test" or run.faults or run.satellite_alpha:
-                continue
+            if run.hours != 24.0 or run.eval_split != "test" or run.faults or run.satellite_alpha or run.label.endswith("-retuned"):
+                continue   # a step selected again for a scarce setting is drawn apart (scarcity_figure)
             key = keep(run)
             result = data["runs"].get(run.label)
             if key is None or not R.usable(result):
@@ -608,12 +615,14 @@ def scarcity_figure(plt, found, out):
     tasks = [task for task in ("t2", "t3") if any(key[0] == task and key[2] < 0.5 for key in table)]
     if not tasks:
         return None
-    retuned = {}   # hpc14: the same scarce settings with each configuration's step selected again for them (hpc13)
-    if "hpc14" in found:
-        session, data = found["hpc14"]
+    retuned = {}   # hpc14 (RESISC45) and hpc20 (EuroSAT): the scarce settings with each configuration's step selected again
+    for name in ("hpc14", "hpc20"):
+        if name not in found:
+            continue
+        session, data = found[name]
         for run in session.runs:
             result = data["runs"].get(run.label)
-            if R.usable(result):
+            if run.pi_b is not None and R.usable(result):
                 retuned.setdefault((run.task, run.config, run.pi_b), {})[run.seed] = result
     figure, axes = plt.subplots(1, len(tasks), figsize=(5.6 * len(tasks), 3.8), squeeze=False)
     summary = {}
@@ -627,7 +636,7 @@ def scarcity_figure(plt, found, out):
             spread = [100 * statistics.stdev(result["final"] for result in seeds.values()) if len(seeds) > 1 else 0 for _, seeds in points]
             axis.errorbar([pi for pi, _ in points], means, yerr=spread, color=colour, marker=marker, linestyle=style, label=SHORT[config], capsize=2)
             summary[f"{task}:{config}"] = {f"{pi:g}": {"mean": mean, "seeds": len(seeds)} for (pi, seeds), mean in zip(points, means)}
-        for config in S.SCARCE_RETUNE:
+        for config in dict.fromkeys(S.SCARCE_RETUNE + S.SCARCE_RETUNE_T2):
             points = sorted((pi, seeds) for (t, c, pi), seeds in retuned.items() if t == task and c == config)
             if not points:
                 continue
@@ -717,6 +726,126 @@ def regime_figure(plt, found, out):
         axis.legend(fontsize=6)
     figure.tight_layout()
     figure.savefig(out / "regime.png")
+    plt.close(figure)
+    return summary
+
+
+LADDER_SETTINGS = (("a0.1", "Within-plane α=0.1, head rows"), ("a0.5", "Within-plane α=0.5, head rows"), ("usual", "Usual data, head rows"),
+                   ("p0.1", "Backbone invited w.p. 0.1"), ("p0.05", "Backbone invited w.p. 0.05"))
+LADDER_CONFIGS = ("revised_hless2", "revised_hless", "revised", "revised_hmore")   # blocks a GPU satellite trains when idle / imaging: 3/0, 6/3, 9/6, 12/9
+
+
+def ladder_setting(run):
+    """The setting of a RESISC45 run of one day on the test split for the memory figure, or ``None``."""
+    if run.task != "t3" or run.hours != 24.0 or run.eval_split != "test" or run.zonly or run.gs3 or run.faults or run.label.endswith("-retuned"):
+        return None
+    if run.pi_b is None and run.head_rows:
+        return "usual" if run.satellite_alpha is None else (f"a{run.satellite_alpha:g}" if run.satellite_alpha in (0.1, 0.5) else None)
+    if run.pi_b in (0.1, 0.05) and not run.head_rows and run.satellite_alpha is None:
+        return f"p{run.pi_b:g}"
+    return None
+
+
+def ladder_figure(plt, found, out):
+    """How many blocks the hybrid (GPU) satellites train, where the method matters most (RESISC45, seeds 42 to 44):
+    the cut ladder one step more, the default, one and two steps less (hpc21, with the default from hpc5, hpc8 and
+    hpc9), and the static cut that never follows the orbit (hpc18 and the main table)."""
+    if "hpc21" not in found:
+        return None
+    values = {}
+    for name in ("hpc5", "hpc8", "hpc9", "hpc18", "hpc21"):
+        if name not in found:
+            continue
+        session, data = found[name]
+        for run in session.runs:
+            setting = ladder_setting(run)
+            result = data["runs"].get(run.label)
+            if setting is None or run.seed not in (42, 43, 44) or run.config not in LADDER_CONFIGS + ("static", "backbone") or not R.usable(result):
+                continue
+            values.setdefault((setting, run.config), {})[run.seed] = 100 * result["final"]
+    figure, axis = plt.subplots(1, 1, figsize=(6.4, 4.0))
+    colours = ("#d62728", "#ff7f0e", "#2ca02c", "#1f77b4", "#9467bd")
+    summary = {}
+    for (setting, text), colour in zip(LADDER_SETTINGS, colours):
+        points = [(index, statistics.mean(values[setting, config].values()), len(values[setting, config]))
+                  for index, config in enumerate(LADDER_CONFIGS) if values.get((setting, config))]
+        if len(points) < 2:
+            continue
+        axis.plot([x for x, _, _ in points], [y for _, y, _ in points], color=colour, marker="o", label=text)
+        static = values.get((setting, "static"))
+        if static:
+            axis.plot([1.5], [statistics.mean(static.values())], color=colour, marker="s", markerfacecolor="white", linestyle="none")
+        summary[setting] = {config: {"mean": statistics.mean(values[setting, config].values()), "seeds": len(values[setting, config])}
+                            for config in LADDER_CONFIGS + ("static", "backbone") if values.get((setting, config))}
+    axis.plot([], [], color="#666666", marker="s", markerfacecolor="white", linestyle="none", label="Static cut (6 blocks, never moves)")
+    axis.set_xticks(range(len(LADDER_CONFIGS)))
+    axis.set_xticklabels(["two steps less\n(3 / 0 blocks)", "one step less\n(6 / 3)", "default\n(9 / 6)", "one step more\n(12 / 9)"], fontsize=7)
+    axis.set_xlabel("Blocks a GPU satellite backpropagates when idle / imaging (of 12)")
+    axis.set_ylabel("Test accuracy after a day (%)")
+    axis.set_title("RESISC45: memory of the GPU satellites (3 seeds)", fontsize=9)
+    axis.legend(fontsize=6)
+    figure.tight_layout()
+    figure.savefig(out / "ladder.png")
+    plt.close(figure)
+    return summary
+
+
+REACH = (("ideal", "hpc5", "t3-ideal-hr-s42"), ("revised", "hpc5", "t3-revised-hr-s42"), ("static", "hpc5", "t3-static-hr-s42"),
+         ("ground+3gs", "hpc12", "t3-ground-3gs-hr-s42"), ("per_node", "hpc5", "t3-per_node-hr-s42"), ("backbone", "hpc5", "t3-backbone-hr-s42"),
+         ("ground", "hpc12", "t3-ground-hr-s42"))
+
+
+def reach_figure(plt, found, out, results):
+    """Whose data reach which block (RESISC45 with the head rule, seed 42, one day): from the ledger of a run, the
+    first-order updates that were used, counted for every block a participant trains (its cut and everything above,
+    the head included). One row per method: the number of distinct satellites whose updates reached each block, and
+    on the right the method's accuracy (five seeds with the usual data; three seeds with within-plane spread 0.1)."""
+    import matplotlib.colors as mcolors
+
+    table = merged_main(found)
+    spread = {}
+    for name in ("hpc9", "hpc18"):
+        if name in found:
+            session, data = found[name]
+            for run in session.runs:
+                result = data["runs"].get(run.label)
+                if run.task == "t3" and run.head_rows and run.satellite_alpha == 0.1 and R.usable(result):
+                    spread.setdefault(run.config, []).append(100 * result["final"])
+    rows, summary = [], {}
+    for config, session, label in REACH:
+        path = results / session / "runs" / label / "ledger.jsonl"
+        if not path.exists():
+            continue
+        used = [row for row in R.read_jsonl(path) if row["first_order_used"]]
+        blocks = 13   # ViT-B: twelve blocks and the head; a cut of 12 trains the head only
+        satellites = [len({row["sid"] for row in used if row["cut"] <= block}) for block in range(blocks)]
+        participations = [sum(row["cut"] <= block for row in used) for block in range(blocks)]
+        entry = table.get(("t3", config, True))
+        accuracy = 100 * statistics.mean(result["final"] for result in entry["seeds"].values()) if entry else None
+        hard = statistics.mean(spread[config]) if spread.get(config) else None
+        name = {"ground": "Ground server, 1 station (HO-FL)", "ground+3gs": "Ground server, 3 stations (HO-FL)"}.get(config) or SHORT[config]
+        rows.append((name, satellites, accuracy, hard))
+        summary[config] = {"satellites": satellites, "participations": participations, "accuracy": accuracy, "accuracy_spread_0.1": hard}
+    if not rows:
+        return None
+    figure, axis = plt.subplots(1, 1, figsize=(10.5, 0.55 * len(rows) + 1.6))
+    matrix = [satellites for _, satellites, _, _ in rows]
+    axis.imshow(matrix, cmap="Purples", norm=mcolors.LogNorm(vmin=8, vmax=160), aspect="auto")
+    for i, (_, satellites, _, _) in enumerate(rows):
+        for j, value in enumerate(satellites):
+            axis.text(j, i, str(value), ha="center", va="center", fontsize=7, color="white" if value >= 60 else "#222222")
+    axis.set_xticks(range(13))
+    axis.set_xticklabels([str(index) for index in range(1, 13)] + ["head"], fontsize=7)
+    axis.set_yticks(range(len(rows)))
+    axis.set_yticklabels([name for name, *_ in rows], fontsize=8)
+    axis.set_xlabel("ViT block (1 = closest to the input): number of distinct satellites whose updates reached it in one simulated day")
+    axis.grid(False)
+    axis.text(13.0, -0.8, "accuracy\nusual | α=0.1", fontsize=7, ha="left", va="bottom")
+    for i, (_, _, accuracy, hard) in enumerate(rows):
+        axis.text(13.0, i, f"{accuracy:.1f} | {hard:.1f}" if hard is not None else f"{accuracy:.1f} |  –", fontsize=8, ha="left", va="center")
+    axis.set_title("RESISC45, head rows: whose data reach which layer (seed 42; 120 satellites, 12 of them backbone)", fontsize=9)
+    figure.tight_layout()
+    figure.savefig(out / "reach.png")
     plt.close(figure)
     return summary
 
@@ -856,7 +985,8 @@ def main(argv=None):
                           ("curves", lambda: curve_figure(plt, found, out)), ("scarcity", lambda: scarcity_figure(plt, found, out)),
                           ("held_out", lambda: held_figure(plt, found, out)), ("regime", lambda: regime_figure(plt, found, out)), ("faults", lambda: fault_figure(plt, found, out)),
                           ("faults_t3", lambda: fault_figure(plt, found, out, "e3r", "faults_t3.png")),
-                          ("two_days", lambda: long_figure(plt, found, out)),
+                          ("two_days", lambda: long_figure(plt, found, out)), ("ladder", lambda: ladder_figure(plt, found, out)),
+                          ("reach", lambda: reach_figure(plt, found, out, args.results)),
                           ("headline", lambda: headline_figure(plt, found, out)),
                           ("topology", lambda: topology_figure(plt, args.results, out))):
         summary[name] = builder()
