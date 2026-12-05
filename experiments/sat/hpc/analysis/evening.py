@@ -1,12 +1,12 @@
-"""The sessions of 2026-12-05 evening (hpc67 to hpc74): every comparison they were run for, as paired contrasts over
+"""The sessions of 2026-12-05 evening (hpc67 to hpc75): every comparison they were run for, as paired contrasts over
 seeds (acc.contrast), with the helpers of afternoon.py. Reads every session folder under HPC_RESULTS.
-Usage: HPC_RESULTS=<merged folder> python evening.py [section ...]   (sections: I J K L M N; default all)"""
+Usage: HPC_RESULTS=<merged folder> python evening.py [section ...]   (sections: I J K L M N O; default all)"""
 import sys
 
 import afternoon as A
 
 S42 = A.S42
-WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("IJKLMN")
+WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("IJKLMNO")
 VISION_ROWS = {"t3": "-hr", "t6": "-hr"}
 NAMES = {"t1": "HumAID（Qwen2.5-1.5B）", "t2": "EuroSAT", "t3": "RESISC45（分类头平均）", "t4": "HumAID（SmolLM3-3B）",
          "t5": "HumAID（Qwen2.5-3B）", "t6": "RESISC45（ViT-L/16，分类头平均）", "t7": "HumAID（Qwen2.5-0.5B）"}
@@ -82,13 +82,16 @@ def section_k():
             print(f"| {NAMES[task]} | {config} | " + " | ".join(cells) + " |")
 
 
-def knob_section(title, key, settings, configs, tasks, default_word):
+def knob_section(title, key, settings, configs, tasks, default_word, word=None):
     """Every configuration at every setting of a knob (``key`` in the label), against our method at the same setting
-    and against itself at the default (the main comparison's run)."""
+    and against itself at the default (the main comparison's run). ``word`` formats a setting for the reader."""
+    def named(s):
+        return default_word if s is None else (word.format(s) if word else f"{key} {s:g}")
+
     print(f"\n## {title}")
     for task, rows in tasks:
         print(f"\n#### {NAMES[task]}（一天结束，平均模型，种子 42 到 46）\n")
-        print("| 配置 | " + " | ".join(f"{default_word}" if s is None else f"{key} {s:g}" for s in settings) + " |")
+        print("| 配置 | " + " | ".join(named(s) for s in settings) + " |")
         print("| --- |" + " --- |" * len(settings))
         for name, config in configs:
             cells = [A.fmt(A.values(f"{task}-{config}{rows}{'' if s is None else f'-{key}{s:g}'}-s{{s}}", S42, True)) for s in settings]
@@ -97,15 +100,14 @@ def knob_section(title, key, settings, configs, tasks, default_word):
             part = "" if s is None else f"-{key}{s:g}"
             ours = A.values(f"{task}-all_avg{rows}{part}-s{{s}}", S42, True)
             for name, config in configs[1:]:
-                line(f"{default_word if s is None else f'{key} {s:g}'}：我们的方法减{name}", ours,
-                     A.values(f"{task}-{config}{rows}{part}-s{{s}}", S42, True))
-            line(f"{default_word if s is None else f'{key} {s:g}'}：我们的方法减只让强星训练（不受影响，主实验的运行）", ours,
-                 A.values(f"{task}-backbone_avg{rows}-s{{s}}", S42, True))
+                line(f"{named(s)}：我们的方法减{name}", ours, A.values(f"{task}-{config}{rows}{part}-s{{s}}", S42, True))
+            line(f"{named(s)}：我们的方法减只让强星训练（不受影响，主实验的运行）", ours, A.values(f"{task}-backbone_avg{rows}-s{{s}}", S42, True))
+            line(f"{named(s)}：我们的方法减理想中心化（不受影响，主实验的运行）", ours, A.values(f"{task}-ideal_avg{rows}-s{{s}}", S42, True))
         for name, config in configs:
             base = A.values(f"{task}-{config}{rows}-s{{s}}", S42, True)
             for s in settings:
                 if s is not None:
-                    line(f"{name}：{key} {s:g} 减{default_word}", A.values(f"{task}-{config}{rows}-{key}{s:g}-s{{s}}", S42, True), base)
+                    line(f"{name}：{named(s)} 减{default_word}", A.values(f"{task}-{config}{rows}-{key}{s:g}-s{{s}}", S42, True), base)
 
 
 IN_ORBIT = (("我们的方法", "all_avg"), ("按节点混合（加强版）", "per_node_all_avg"), ("静态版", "static_all_avg"))
@@ -124,7 +126,12 @@ def section_n():
     knob_section("N hpc74：太阳能输入减半", "solar", (None, 0.5), WITH_GROUND, MAIN[:2], "原来的太阳能")
 
 
+def section_o():
+    knob_section("O hpc75：每个轨道面除强星外 9 颗卫星里几颗带 GPU（其余带推理芯片）", "gpu", (0, 2, None, 7, 9), IN_ORBIT, MAIN,
+                 "4 颗（主实验）", word="{:g} 颗")
+
+
 if __name__ == "__main__":
-    for key, function in (("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n)):
+    for key, function in (("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o)):
         if key in WHICH:
             function()
