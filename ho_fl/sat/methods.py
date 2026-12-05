@@ -48,6 +48,22 @@ far to go" needs two controls, and the class held by forward-only satellites alo
                 class's output down at full strength (AdamW normalises the step), which is how a class held by a
                 few satellites is never learnt. The principle of ``fo_mean`` applied to the rows of the head.
                 Vision task only (the text task has no head).
+
+Methods and controls added on 2026-12-05 (brief v2, sections 6.4 and 6.7; docs/reports/P-S4.md, section 8):
+
+    m5          per-node hybrid (HDO): the dual channel of the full method, but a satellite is either first-order
+                through the whole model (backbone) or forward-only through all blocks (hybrid and forward-only
+                satellites; the head of a vision task is still trained by backpropagation).
+    m6          the static version of the full method: the cut of a hybrid satellite is its imaging cut at all
+                times and never moves up; a first-order update that misses the deadline is dropped.
+    fo_only     every zeroth-order part is switched off (brief: m7_fo_only): hybrid satellites train the blocks
+                above their cut and leave the others alone; forward-only satellites train the head of a vision
+                task and do not take part in a text task, where they would have nothing to train.
+    no_z        the forward-only satellites do not take part at all (brief: m7_no_z).
+    ztop        EXPLORATORY, CHANGES A HARDWARE ASSUMPTION: forward-only satellites backpropagate through the top
+                blocks (the highest cut of the ladder below the model depth: 9 of 12 ViT blocks, 24 of 28 Qwen
+                blocks), so that their data can reach the features and not only the head. The brief models them as
+                inference chips without backpropagation; results with it answer "what if they could", nothing more.
 """
 from dataclasses import dataclass, replace
 
@@ -56,7 +72,8 @@ from dataclasses import dataclass, replace
 class Method:
     key: str
     label: str
-    cut_rule: str       # "zero": cut 0 for everyone; "depth": cut L for everyone; "table": by class and memory state
+    cut_rule: str       # "zero": cut 0 for everyone; "depth": cut L for everyone; "table": by class and memory state;
+                        # "node": 0 for backbone satellites, L for the others; "static": 0, the imaging cut, L by class
     zo: bool            # participants run the zeroth-order part below their cut
     exchange: str       # "server": a virtual server, no network; "orbit": plane sums, laser ring, broadcast and flooding
     feasibility: bool   # energy and memory decide whether an invited satellite can take part
@@ -68,6 +85,8 @@ class Method:
     prober: str = "forward_only"   # who probes for the search: satellites without backpropagation, or the "backbone" (cut 0)
     momentum: float = 0.0     # fixed share of the previous step added to every round's step; replaces a measured one
     head_rows: bool = False   # every row of the head is averaged over the participants that saw its class
+    exclude: tuple = ()       # classes of satellites that never take part (variant "no_z")
+    z_top: bool = False       # forward-only satellites backpropagate through the top blocks (exploratory variant "ztop")
 
     @property
     def upstream_rule(self):
@@ -88,6 +107,8 @@ METHODS = {
     "m2": Method("m2", "in-orbit first-order", "zero", False, "orbit", True, False, True),
     "m4": Method("m4", "zeroth-order flooding", "depth", True, "orbit", True, False, True),
     "m7": Method("m7", "RHO-FFT", "table", True, "orbit", True, True, True),
+    "m5": Method("m5", "per-node hybrid", "node", True, "orbit", True, False, True),
+    "m6": Method("m6", "RHO-FFT static", "static", True, "orbit", True, False, True),
 }
 
 VARIANTS = {
@@ -98,6 +119,9 @@ VARIANTS = {
     "mom50": {"momentum": 0.5},
     "mom90": {"momentum": 0.9},
     "head_rows": {"head_rows": True},
+    "fo_only": {"zo": False},
+    "no_z": {"exclude": ("Z",)},
+    "ztop": {"z_top": True},
 }
 # Variants that cannot be combined: two searches, two fixed coefficients, and a fixed coefficient on a search whose
 # extension is switched off (``zo_zeroed`` with a search leaves the extension out; which of the two would hold?).
@@ -115,9 +139,13 @@ def resolve(key, variants=()):
     searched = any(name in chosen for name in ("line", "line_b"))
     if searched and "zo_zeroed" in chosen and any(name in chosen for name in ("mom50", "mom90")):
         raise ValueError("A fixed coefficient and a switched-off extension exclude each other")
+    if "fo_only" in chosen and any(name in chosen for name in ("zo_zeroed", "line_b")):
+        raise ValueError("fo_only switches the zeroth-order part off; zo_zeroed and line_b have nothing left to act on")
     for name in chosen:
-        if name in ("zo_zeroed", "line", "line_b") and not method.zo:
+        if name in ("zo_zeroed", "line", "line_b", "fo_only") and not method.zo:
             raise ValueError(f"Variant {name!r} needs a method with a zeroth-order part; {key} has none")
+        if name in ("no_z", "ztop") and method.cut_rule in ("zero",):
+            raise ValueError(f"Variant {name!r} acts on forward-only satellites; in {key} none of them backpropagates less than the others")
         method = replace(method, **VARIANTS[name])
     if chosen:
         method = replace(method, label=f"{method.label} [{', '.join(sorted(chosen))}]")

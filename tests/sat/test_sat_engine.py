@@ -608,3 +608,40 @@ def test_new_variants_keep_the_runs_paired_and_do_what_they_say(runs, variant_ru
     config = read_json(Path(new_variant_runs["m0 zonly head_rows"][0].output) / "config.json")
     assert config["method_switches"]["head_rows"] and "every row of the head" in config["aggregation"]
     assert new_variant_runs["m0 zonly head_rows"][1]["held_out"] is not None
+
+
+# --- methods and controls added on 2026-12-05: per-node hybrid, static cut, no zeroth order, no forward-only, top blocks ---
+
+def test_new_methods_and_controls_resolve(make):
+    assert (METHODS["m5"].cut_rule, METHODS["m6"].cut_rule, METHODS["m5"].c1, METHODS["m6"].c1) == ("node", "static", False, False)
+    assert METHODS["m5"].upstream_rule and METHODS["m6"].upstream_rule   # as the brief defines them: the rule of HO-FL
+    assert resolve("m7", ["fo_only"]).zo is False and resolve("m7", ["no_z"]).exclude == ("Z",) and resolve("m7", ["ztop"]).z_top
+    for method, variants in (("m2", ["fo_only"]), ("m0", ["no_z"]), ("m2", ["ztop"]), ("m7", ["fo_only", "zo_zeroed"])):
+        with pytest.raises(ValueError):
+            resolve(method, variants)
+    assert make(method="m5").method == "m5" and make(method="m6", variant="fo_mean,line").variant == "fo_mean,line"
+
+
+def test_new_methods_and_controls_do_what_they_say(make):
+    def ledger_of(**fields):
+        cfg = make(**fields)
+        summary = run(cfg)
+        assert summary["status"] == "COMPLETED"
+        return read_jsonl(Path(cfg.output) / "ledger.jsonl"), read_jsonl(Path(cfg.output) / "rounds.jsonl")
+
+    full, _ = ledger_of(method="m7")
+    lottery = {(row["round"], row["sid"]): row["lottery"] for row in full}
+    node, _ = ledger_of(method="m5")
+    assert all(row["cut"] == (0 if row["kind"] == "B" else 12) and row["zo"] == (row["kind"] != "B") for row in node)
+    static, _ = ledger_of(method="m6")
+    assert all(row["cut"] == {"B": 0, "H": 6, "Z": 12}[row["kind"]] and row["moved_up"] == 0 for row in static)
+    only, _ = ledger_of(method="m7", variant="fo_mean,fo_only")
+    assert all(not row["zo"] for row in only) and any(row["kind"] == "Z" and row["cut"] == 12 for row in only)
+    text, _ = ledger_of(task="t1", method="m7", variant="fo_mean,fo_only", hours=0.5, eval_every=3)
+    assert text and all(row["kind"] != "Z" for row in text)   # nothing to train on the text task: they stay out
+    without, rounds = ledger_of(method="m7", variant="fo_mean,line,no_z")
+    assert all(row["kind"] != "Z" for row in without) and all(row["invited"]["Z"] == 0 for row in rounds)
+    top, _ = ledger_of(method="m7", variant="fo_mean,line,ztop")
+    assert any(row["kind"] == "Z" for row in top) and all(row["cut"] == 9 and not row["zo"] for row in top if row["kind"] == "Z")
+    for ledger in (node, static, only, without, top):   # the same draws for every method of a seed
+        assert all(lottery.get((row["round"], row["sid"]), row["lottery"]) == row["lottery"] for row in ledger)

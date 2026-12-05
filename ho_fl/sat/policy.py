@@ -58,13 +58,20 @@ def decide(r, view, budget, timeline, batteries, method, cfg, backend, roles):
         kind = roles.kind(sid)
         draw = lottery(cfg.seed, r, sid)
         sunlit = bool(view.sunlit[sid])
-        decision = Decision(sid=sid, kind=kind, lottery=draw, invited=draw < cfg.pi[kind], sunlit=sunlit,
-                            imaging=kind == "H" and sunlit and bool(view.land[sid]))
+        decision = Decision(sid=sid, kind=kind, lottery=draw, invited=draw < cfg.pi[kind] and kind not in method.exclude,
+                            sunlit=sunlit, imaging=kind == "H" and sunlit and bool(view.land[sid]))
         decisions[sid] = decision
         if not decision.invited:
             continue
         floor = memory_floor(task, kind, decision.imaging)
-        cut = {"zero": 0, "depth": task.depth, "table": floor}[method.cut_rule]
+        if method.z_top and kind == "Z":   # exploratory: the forward-only satellite backpropagates the top blocks
+            floor = task.ladder[-2]
+        if method.cut_rule == "node":
+            cut = 0 if kind == "B" else task.depth
+        elif method.cut_rule == "static":
+            cut = {"B": 0, "H": task.cut_imaging}.get(kind, floor if method.z_top else task.depth)
+        else:
+            cut = {"zero": 0, "depth": task.depth, "table": floor}[method.cut_rule]
         if method.feasibility and cut < floor:
             decision.reason = "memory"
             continue
@@ -99,6 +106,11 @@ def decide(r, view, budget, timeline, batteries, method, cfg, backend, roles):
         tau = seconds(cut, lit)
         fo_bytes = backend.fo_bytes(cut)
         zo = runs_zo(cut)
+        if not fo_bytes and not zo:
+            # Nothing to train and nothing to report (a forward-only satellite of a text task without the
+            # zeroth-order part): it cannot take part. Never the case for the methods as the brief defines them.
+            decision.reason = "memory"
+            continue
         energy = compute_energy_j(kind, lit, tau)
         estimate = 0.0
         if orbit:
