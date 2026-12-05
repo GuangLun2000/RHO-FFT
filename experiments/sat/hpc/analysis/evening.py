@@ -1,12 +1,13 @@
-"""The sessions of 2026-12-05 evening (hpc67 to hpc77): every comparison they were run for, as paired contrasts over
+"""The sessions of 2026-12-05 evening (hpc67 to hpc79): every comparison they were run for, as paired contrasts over
 seeds (acc.contrast), with the helpers of afternoon.py. Reads every session folder under HPC_RESULTS.
-Usage: HPC_RESULTS=<merged folder> python evening.py [section ...]   (sections: I J K L M N O P Q; default all)"""
-import sys
+Section R: what the forward-only satellites add and could add (the zeroth-order question; hpc79 and earlier runs).
+Usage: HPC_RESULTS=<merged folder> python evening.py [section ...]   (sections: I J K L M N O P Q R; default all)"""
+import glob, json, os, re, statistics, sys
 
 import afternoon as A
 
 S42 = A.S42
-WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("IJKLMNOPQ")
+WHICH = [a for a in sys.argv[1:] if not a.startswith("-")] or list("IJKLMNOPQR")
 VISION_ROWS = {"t3": "-hr", "t6": "-hr"}
 NAMES = {"t1": "HumAID（Qwen2.5-1.5B）", "t2": "EuroSAT", "t3": "RESISC45（分类头平均）", "t4": "HumAID（SmolLM3-3B）",
          "t5": "HumAID（Qwen2.5-3B）", "t6": "RESISC45（ViT-L/16，分类头平均）", "t7": "HumAID（Qwen2.5-0.5B）"}
@@ -179,8 +180,84 @@ def section_q():
                     line(f"{name}：{word}减主实验", A.values(label(config, after, mix), S42, True), base)
 
 
+def section_r():
+    print("\n## R 推理芯片卫星的数据带来多少、最多能带来多少（零阶的问题；hpc79 和已有运行）")
+    print("\n#### 一天结束 / 全天平均（平均模型，种子 42 到 46）\n")
+    configs = (("我们的方法", "all_avg"), ("去掉推理芯片卫星", "all_noz_avg"), ("去掉步长搜索（照常测、不使用）", "all_nosearch_avg"),
+               ("推理芯片卫星反传最上面几层（hpc79，只有 HumAID）", "all_ztop_avg"), ("理想中心化", "ideal_avg"))
+    print("| 任务 | " + " | ".join(name for name, _ in configs) + " |")
+    print("| --- |" + " --- |" * len(configs))
+    for task, rows in MAIN:
+        cells = []
+        for _, config in configs:
+            label = f"{task}-{config}{rows}-s{{s}}"
+            end, day = A.values(label, S42, True), A.values(label, S42, True, day=True)
+            cells.append(f"{A.fmt(end)} / {A.fmt(day)} {','.join(A.where(label, S42))}" if end else "未运行")
+        print(f"| {NAMES[task]} | " + " | ".join(cells) + " |")
+    for task, rows in MAIN:
+        ours = f"{task}-all_avg{rows}-s{{s}}"
+        for name, config in configs[1:]:
+            theirs = f"{task}-{config}{rows}-s{{s}}"
+            line(f"{NAMES[task]}：我们的方法减{name}", A.values(ours, S42, True), A.values(theirs, S42, True))
+            line(f"{NAMES[task]}：我们的方法减{name}，全天平均", A.values(ours, S42, True, day=True), A.values(theirs, S42, True, day=True))
+    ztop, nosearch = "t1-all_ztop_avg-s{s}", "t1-all_nosearch_avg-s{s}"
+    line("HumAID：反传最上面几层减去掉步长搜索（两者都不延伸步长）", A.values(ztop, S42, True), A.values(nosearch, S42, True))
+    line("HumAID：反传最上面几层减去掉步长搜索，全天平均", A.values(ztop, S42, True, day=True), A.values(nosearch, S42, True, day=True))
+    print("\n#### HumAID：0 颗 GPU 卫星（强星加 9 颗推理芯片卫星）对只让强星训练的两个步长\n")
+    gpu0 = A.values("t1-all_avg-gpu0-s{s}", S42, True)
+    line("0 颗 GPU 卫星减只让强星训练（步长 100，主表）", gpu0, A.values("t1-backbone_avg-s{s}", S42, True))
+    line("0 颗 GPU 卫星减只让强星训练（步长 30，hpc38）", gpu0, A.values("t1-backbone_avg-lr30-s{s}", S42, True))
+    line("我们的方法（4 颗）减只让强星训练（步长 30，hpc38）", A.values("t1-all_avg-s{s}", S42, True), A.values("t1-backbone_avg-lr30-s{s}", S42, True))
+    run = A.run_of("t1-all_avg-gpu0-s42")
+    if run is not None:
+        rounds = [json.loads(text) for text in open(run / "rounds.jsonl")]
+        counted = [r["channels"]["counted"] for r in rounds if r.get("channels")]
+        senders = [r["channels"]["fo_n"][-1] for r in rounds if r.get("channels") and r["channels"].get("fo_n")]
+        print(f"- 0 颗 GPU 卫星，种子 42（{run.parent.parent.name}）：每轮平均 {statistics.mean(counted):.1f} 个参与者计入除数，"
+              f"{statistics.mean(senders):.1f} 个送来一阶更新")
+    print("\n#### 挑对外用的模型（离线）：每次评估取测试损失更低的那个（正在训练的模型或一个轨道周期的平均），全天平均\n")
+    print("| 任务 | 配置 | 平均模型 | 挑选后 | 各种子的差 | 挑了正在训练的模型 |")
+    print("| --- | --- | --- | --- | --- | --- |")
+    for task, rows in MAIN:
+        for name, config in (("我们的方法", "all_avg"), ("按节点混合（加强版）", "per_node_all_avg"), ("只让强星训练", "backbone_avg")):
+            served, picked, share, where = [], [], [], set()
+            for seed in S42:
+                run = A.run_of(f"{task}-{config}{rows}-s{seed}")
+                curve = A.T.curve(run)[1:] if run is not None else []
+                if not curve or "averaged_loss" not in curve[0]:
+                    continue
+                where.add(run.parent.parent.name)
+                served.append(100 * statistics.mean(r["averaged_accuracy"] for r in curve))
+                picked.append(100 * statistics.mean(r["accuracy"] if r["loss"] < r["averaged_loss"] else r["averaged_accuracy"] for r in curve))
+                share.append(statistics.mean(r["loss"] < r["averaged_loss"] for r in curve))
+            if served:
+                print(f"| {NAMES[task]} | {name} | {statistics.mean(served):.1f} | {statistics.mean(picked):.1f} | "
+                      f"{'、'.join(f'{b - a:+.1f}' for a, b in zip(served, picked))} | {100 * statistics.mean(share):.0f}%（{','.join(sorted(where))}） |")
+    print("\n#### 步长搜索测到什么（我们的方法的步长网格 hpc26：12 个仿真小时，验证集，种子 42 到 44）\n")
+    print("每格：测出的倍数的平均 / 说上坡（倍数不大于 0）的轮次占比 / 最后一次验证准确率的平均")
+    grid = {}
+    for path in sorted(glob.glob(str(A.R / "hpc26" / "runs" / "tune-t*-revised_all*-lr*"))):
+        match = re.fullmatch(r"tune-(t\d)-revised_all(-hr)?-lr([\d.]+)(-s\d+)?", os.path.basename(path))
+        if not match or not os.path.exists(os.path.join(path, "summary.json")):
+            continue
+        alphas = [r["search"]["alpha"] for r in map(json.loads, open(os.path.join(path, "rounds.jsonl")))
+                  if (r.get("search") or {}).get("reports") and r["search"].get("alpha") is not None]
+        last = json.load(open(os.path.join(path, "summary.json")))["last_evaluation"]["accuracy"]
+        grid.setdefault((match.group(1) + (match.group(2) or ""), float(match.group(3))), []).append(
+            (statistics.mean(alphas), sum(a <= 0 for a in alphas) / len(alphas), 100 * last))
+    tasks = sorted({task for task, _ in grid})
+    print("\n| 服务器步长 | " + " | ".join(tasks) + " |")
+    print("| --- |" + " --- |" * len(tasks))
+    for step in sorted({step for _, step in grid}):
+        cells = []
+        for task in tasks:
+            v = grid.get((task, step))
+            cells.append(f"{statistics.mean(x[0] for x in v):.2f} / {100 * statistics.mean(x[1] for x in v):.0f}% / {statistics.mean(x[2] for x in v):.1f}（{len(v)}）" if v else "—")
+        print(f"| {step:g} | " + " | ".join(cells) + " |")
+
+
 if __name__ == "__main__":
     for key, function in (("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o), ("P", section_p),
-                          ("Q", section_q)):
+                          ("Q", section_q), ("R", section_r)):
         if key in WHICH:
             function()

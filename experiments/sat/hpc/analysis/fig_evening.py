@@ -4,7 +4,7 @@
   main comparison's run. Configurations a knob does not touch (the strong satellites alone, the ideal) are drawn as
   flat lines at their main-comparison value, except for the constellation size, which they depend on.
 - models: the four configurations of the model-size scan (hpc69 and the main comparison) per model.
-Colours as in fig_baselines.py. Settings without runs are left out of a line.
+Colours as in fig_baselines.py. Settings without runs are left out of a line, knobs without runs out of the figure.
 Usage: HPC_RESULTS=<merged folder> python fig_evening.py knobs|models <out.png>"""
 import statistics, sys
 import matplotlib
@@ -39,17 +39,30 @@ def label_of(task, config, rows, part):
     return LABELS.get(config, "{task}-{config}{rows}{part}-s{{s}}").format(task=task, config=config, rows=rows, part=part or "")
 
 
+MIN_SEEDS = 3   # a point needs three seeds: one or two seeds of a session stopped early say nothing about a setting
+
+
 def stats(label):
     values = A.values(label, A.S42, True)
-    if not values:
+    if len(values) < MIN_SEEDS:
         return None
     data = list(values.values())
-    return statistics.mean(data), statistics.stdev(data) if len(data) > 1 else 0.0
+    return statistics.mean(data), statistics.stdev(data)
+
+
+def present(settings, moving):
+    """The settings of a knob with points on any task: the main comparison's, and those whose runs exist."""
+    return [(part, x) for part, x in settings
+            if part is None or any(stats(label_of(task, config, rows, part)) for task, rows, _ in TASKS for config in moving)]
 
 
 def knobs(out):
-    figure, axes = plt.subplots(len(KNOBS), len(TASKS), figsize=(16, 3.3 * len(KNOBS)))
-    for row, (title, settings, moving) in enumerate(KNOBS):
+    # Knobs whose sessions did not run (only the main comparison's setting left) are left out.
+    shown = [(title, present(settings, moving), moving, [TICKS[title][i] for i, s in enumerate(settings) if s in present(settings, moving)]
+              if title in TICKS else None) for title, settings, moving in KNOBS]
+    shown = [knob for knob in shown if len(knob[1]) > 1]
+    figure, axes = plt.subplots(len(shown), len(TASKS), figsize=(16, 3.3 * len(shown)), squeeze=False)
+    for row, (title, settings, moving, ticks) in enumerate(shown):
         for col, (task, rows, name) in enumerate(TASKS):
             axis = axes[row][col]
             means = []   # the range follows the means: one collapsed seed would otherwise stretch it (EuroSAT, 240 satellites)
@@ -73,9 +86,9 @@ def knobs(out):
             if title in LOG_X:
                 axis.set_xscale("log")
             axis.set_xticks([x for _, x in settings])
-            axis.set_xticklabels(TICKS.get(title, [f"{x:g}" for _, x in settings]), fontsize=8)
-            if title in TICKS:   # categories: room for the labels at both ends
-                axis.set_xlim(-0.4, len(settings) - 0.6)
+            axis.set_xticklabels(ticks or [f"{x:g}" for _, x in settings], fontsize=8)
+            if ticks:   # categories: room for the labels at both ends
+                axis.set_xlim(min(x for _, x in settings) - 0.4, max(x for _, x in settings) + 0.4)
             axis.grid(alpha=0.3)
             if row == 0:
                 axis.set_title(name)
