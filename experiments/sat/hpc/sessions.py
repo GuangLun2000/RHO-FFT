@@ -2367,14 +2367,17 @@ def hpc56(steps):
     puts the probe at 3E forward passes, the largest compute item of our method on HumAID; on one batch it costs
     E + 2 on a vision task (the head is trained on all E) and 3 on the text task. Our method otherwise unchanged, at
     its step (``steps``: the main comparison's, as in hpc51), served average, test, a day, seeds 42 to 46, the
-    three tasks; paired with the method's runs."""
+    three tasks, and RESISC45 at within-plane spreads 0.5 and 0.1, where the forward-only satellites contribute
+    (hpc42); paired with the method's runs."""
     keys = {"t3": ("t3", "revised_all+hr"), "t2": ("t2", "revised_all"), "t1": ("t1", "revised_all")}
     missing = sorted(key for key in keys.values() if key not in steps)
     if missing:
         raise KeyError(f"no server step for {missing}: give the runs root that holds hpc2, hpc4, hpc26, hpc28 and hpc32")
-    runs = [Run(run_label(task, "all_probe1_avg", head_rows=task == "t3", seed=seed), task, "all_probe1_avg", seed=seed, eval_split="test",
-                head_rows=task == "t3", server_lr=steps[keys[task]]) for task in ("t3", "t2", "t1") for seed in SEEDS]
-    notes = ("测试集，24 个仿真小时，种子 42 到 46，平均模型照常评估，用我们的方法原来的步长。",
+    runs = [Run(run_label(task, "all_probe1_avg", head_rows=task == "t3", seed=seed) + (f"-sa{alpha:g}" if alpha else ""), task, "all_probe1_avg",
+                seed=seed, eval_split="test", head_rows=task == "t3", satellite_alpha=alpha, server_lr=steps[keys[task]])
+            for task, alphas in (("t3", (None, 0.5, 0.1)), ("t2", (None,)), ("t1", (None,))) for alpha in alphas for seed in SEEDS]
+    notes = ("测试集，24 个仿真小时，种子 42 到 46，平均模型照常评估，用我们的方法原来的步长；RESISC45 另有面内数据差异 0.5 和 0.1"
+             "（推理芯片卫星只在这两种设置下有贡献，hpc42）。",
              "推理芯片卫星只在本次参与的第一个批次上测三个点的损失（原来在全部 5 个批次上）；其他都不变，仿真里的计算时间和能耗仍按完整的测量算，"
              "所以谁参加、分界在哪、用哪些批次都和原来的运行完全一样，差别只来自测量。")
     return Session("hpc56", "步长搜索的成本：只在一个批次上测", tuple(runs), (), (), notes)
