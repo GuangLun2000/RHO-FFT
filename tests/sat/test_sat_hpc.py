@@ -195,6 +195,17 @@ def test_the_local_steps_are_a_switch_of_their_own():
     assert {run.config for run in tests.runs if not run.label.startswith("tune-")} == {"backbone_avg"}
 
 
+def test_the_report_names_every_part_of_a_group_key():
+    """Only a part with a colon is a fault; local steps, another constellation or more directions are named as such."""
+    for run in [S.Run("x", "t2", "backbone_avg", local_steps=14), S.Run("x", "t2", "all_avg", scenario="s3"),
+                S.Run("x", "t2", "zo_flood", q=8), S.Run("x", "t2", "revised", faults="root:1", protect=False)]:
+        name = R.config_name(run.group()[1])
+        assert ("故障" in name) == bool(run.faults) and "+" not in name, name
+    assert R.config_name("backbone_avg+e14").endswith("每次参与 14 个本地步（原来 5 个）")
+    assert R.config_name("all_avg+s3").endswith("星座 s3（" + S.SCENARIO_WORDS["s3"] + "）")
+    assert R.config_name("revised+laser:0.1+sa0.1").endswith("故障 laser:0.1（有保护），面内数据差异 α=0.1")
+
+
 def test_the_larger_text_model_is_a_task_of_its_own():
     """t4 is T1 on SmolLM3-3B: the same data, prompts and client step, upstream HO-FL's cuts for that model."""
     from ho_fl.config import SPECS

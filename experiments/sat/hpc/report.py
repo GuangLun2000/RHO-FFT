@@ -356,16 +356,28 @@ def hours(value):
     return "没有" if value is None else f"{value:g}"
 
 
+def rule_words(rule):
+    """One ``+``-part of a group key (``sessions.Run.group``) in plain words: a fault has a colon (``!``: unprotected)."""
+    number = rule.lstrip("abcdefghijklmnopqrstuvwxyz")
+    prefix = rule[:len(rule) - len(number)]
+    if ":" in rule:
+        return f"故障 {rule.rstrip('!')}{'（无保护）' if rule.endswith('!') else '（有保护）'}"
+    if rule in S.SCENARIO_WORDS:
+        return f"星座 {rule}（{S.SCENARIO_WORDS[rule]}）"
+    words = {"sa": "面内数据差异 α={}", "pib": "强星受邀概率 {}", "pix": "所有卫星的受邀概率乘以 {}",
+             "ramp": "受邀概率随时间线性变化（幅度 {}）", "sp": "提供的模型在 {} 个轨道周期上平均",
+             "q": "每个本地步沿 {} 个随机方向做零阶估计", "e": "每次参与 {} 个本地步（原来 5 个）"}
+    if rule == "warm":
+        return "提供的平均模型从头几轮的简单平均开始"
+    return words[prefix].format(number) if prefix in words and number else rule
+
+
 def config_name(key):
     """A configuration in plain words; ``+hr`` marks the head rule, ``+3gs`` three ground stations."""
     base, *rules = key.split("+")
-    faults = [rule for rule in rules if rule not in ("hr", "3gs") and not rule.startswith(("sa", "pib"))]
-    alphas = [rule[2:] for rule in rules if rule.startswith("sa")]
-    scarce = [rule[3:] for rule in rules if rule.startswith("pib")]
     return (S.config_text(base, "3gs" in rules) + ("，分类头按类别平均" if "hr" in rules else "")
             + ("，3 个地面站" if "3gs" in rules and "地面站" not in S.CONFIGS[base][2] else "")
-            + "".join(f"，故障 {rule.rstrip('!')}{'（无保护）' if rule.endswith('!') else '（有保护）'}" for rule in faults)
-            + "".join(f"，面内数据差异 α={alpha}" for alpha in alphas) + "".join(f"，强星受邀概率 {value}" for value in scarce))
+            + "".join(f"，{rule_words(rule)}" for rule in rules if rule not in ("hr", "3gs")))
 
 
 def short(label, runs):
