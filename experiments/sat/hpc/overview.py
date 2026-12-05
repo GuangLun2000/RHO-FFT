@@ -65,7 +65,8 @@ def sessions(results):
     found = {}
     roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10",
                                                "hpc11", "hpc12", "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20",
-                                               "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31")}
+                                               "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
+                                               "hpc32")}
     builders = {"hpc1": lambda: S.hpc1(), "hpc2": lambda: S.hpc2(), "hpc4": lambda: S.hpc4(),
                 "hpc3": lambda: S.hpc3(R.steps_from(roots["hpc2"], S.hpc2())),
                 "hpc5": lambda: S.hpc5({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
@@ -87,7 +88,8 @@ def sessions(results):
                 "hpc29": lambda: S.hpc29(R.steps_from(roots["hpc28"], S.hpc28())),
                 "hpc30": lambda: S.hpc30({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4()),
                                           **R.steps_from(roots["hpc26"], S.hpc26())}),
-                "hpc31": lambda: S.hpc31({**R.steps_from(roots["hpc26"], S.hpc26()), **R.steps_from(roots["hpc28"], S.hpc28())})}
+                "hpc31": lambda: S.hpc31({**R.steps_from(roots["hpc26"], S.hpc26()), **R.steps_from(roots["hpc28"], S.hpc28())}),
+                "hpc32": lambda: S.hpc32({**R.steps_from(roots["hpc26"], S.hpc26()), **R.steps_from(roots["hpc28"], S.hpc28())})}
     for name, root in roots.items():
         if not (root / "runs").exists():
             continue
@@ -991,6 +993,8 @@ def rules_figure(plt, found, out):
     axis.set_yticklabels([])
     axis.set_xlabel("Noise-shrunk mean minus HO-FL's rule (points, ±2 SE; seeds in brackets)")
     axis.set_title("(b) Does measuring the noise add anything? (teal / brown: holds for every seed)", fontsize=9)
+    for axis in axes:
+        axis.set_ylim(-0.6, len(rows) - 0.4)
     figure.tight_layout()
     figure.savefig(out / "rules.png")
     plt.close(figure)

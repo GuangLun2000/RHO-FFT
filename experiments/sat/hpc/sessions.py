@@ -1387,7 +1387,59 @@ def hpc31(steps):
     return Session("hpc31", "HO-FL 的一阶规则：适用范围图补到五个种子，消融", tuple(runs), (), (), notes)
 
 
+# --- hpc32: the evidence beyond the main table again, with HO-FL's rule (2026-12-05) -------------------------------------------
+GRID_ALL = (("t1", "per_node_all"), ("t1", "static_all"), ("t2", "static_all"))   # baselines whose step under the rule is missing
+
+
+def hpc32(steps):
+    """The evidence beyond the main table again with HO-FL's rule for the first-order part (hpc27 and hpc29 moved the
+    main table to it), at the steps hpc26 and hpc28 selected (``steps``): (a) River held only by forward-only
+    satellites, EuroSAT with and without the head rule and RESISC45 with it (three seeds, as hpc3 and hpc5); (b) two
+    simulated days on RESISC45 with the head rule, the method and hybrid by node (three seeds, as hpc9); (c) every
+    fault at two strengths with and without the protection measures, RESISC45 with the head rule and EuroSAT (three
+    seeds, as e3r and e3; the runs without a fault are hpc27's); (d) hybrid by node on EuroSAT with within-plane spreads
+    0.1 and 0.5 (three seeds, as hpc6); (e) the server step of the baselines whose step under the rule is missing:
+    hybrid by node and the static version on HumAID, the static version on EuroSAT (seed 42, validation, 12 hours)."""
+    needed = [("t2", "revised_all"), ("t2", "revised_all+hr"), ("t3", "revised_all+hr"), ("t3", "per_node_all+hr"), ("t2", "per_node_all")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc26's and hpc28's roots")
+    runs, tunings = [], []
+    for task, rows in (("t2", False), ("t2", True), ("t3", True)):
+        for seed in SEEDS[:3]:
+            runs.append(Run(run_label(task, "revised_all", zonly=True, head_rows=rows, seed=seed), task, "revised_all", seed=seed, eval_split="test",
+                            zonly=True, head_rows=rows, server_lr=steps[task, "revised_all" + ("+hr" if rows else "")]))
+    for config in ("revised_all", "per_node_all"):
+        for seed in SEEDS[:3]:
+            runs.append(Run(run_label("t3", config, head_rows=True, seed=seed) + "-48h", "t3", config, seed=seed, hours=48.0, eval_split="test",
+                            head_rows=True, server_lr=steps["t3", config + "+hr"]))
+    for task, rows in (("t3", True), ("t2", False)):
+        for seed in SEEDS[:3]:
+            base = run_label(task, "revised_all", head_rows=rows, seed=seed)
+            for fault in FAULTS:
+                for protect in (True, False):
+                    runs.append(Run(base + "-" + fault.replace(":", "") + ("" if protect else "-bare"), task, "revised_all", seed=seed, eval_split="test",
+                                    head_rows=rows, faults=fault, protect=protect, server_lr=steps[task, "revised_all" + ("+hr" if rows else "")]))
+    for alpha in (0.1, 0.5):
+        for seed in SEEDS[:3]:
+            runs.append(Run(run_label("t2", "per_node_all", seed=seed) + f"-sa{alpha:g}", "t2", "per_node_all", seed=seed, eval_split="test",
+                            satellite_alpha=alpha, server_lr=steps["t2", "per_node_all"]))
+    for task, config in GRID_ALL:
+        labels = []
+        for step in STEPS_WIDE:
+            runs.append(Run(run_label(task, config, server_lr=step, prefix="tune-"), task, config, hours=TUNE_HOURS, server_lr=step))
+            labels.append((step, runs[-1].label))
+        tunings.append(Tuning(task, config, tuple(labels)))
+    notes = ("一阶部分都照 HO-FL 的规则除以全部参与者，加步长搜索；步长是 hpc26（我们的方法）和 hpc28（按节点混合）选的。除选步长的运行外都是测试集、种子 42 到 44。",
+             "River 只在推理芯片卫星上：EuroSAT（分类头平均与否）和 RESISC45（分类头平均），和 hpc3、hpc5 里同样种子的理想中心化、只让强星训练、按发来者平均配对。"
+             "两个仿真日：RESISC45 分类头平均，我们的方法和按节点混合，和 hpc9 配对。",
+             "故障：强星下线 1 个或 3 个轨道面（第 6 到 12 小时）、激光链路中断和泛洪丢包（每轮每条链路概率 0.1、0.3）、比特翻转（每份更新或报告概率 0.01、0.1），"
+             "各有保护措施和没有保护措施；没有故障的运行在 hpc27。EuroSAT 上按节点混合的面内数据差异 α=0.1、0.5，和 hpc27 配对。",
+             "选步长：按节点混合和静态分界在 HumAID 上、静态分界在 EuroSAT 上，种子 42、验证集、12 个仿真小时、步长 1 到 100；测试集运行在下一个会话。")
+    return Session("hpc32", "HO-FL 的一阶规则：主表以外的证据（只在弱卫星上的类别、两天、故障）", tuple(runs), tuple(tunings), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
-            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31}
+            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32}
