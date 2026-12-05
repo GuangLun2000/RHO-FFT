@@ -44,14 +44,15 @@ def launched_step(root):
 def sessions(results):
     """``{name: (session, data)}`` for every session folder under ``results`` that can be built."""
     found = {}
-    roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r")}
+    roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10")}
     builders = {"hpc1": lambda: S.hpc1(), "hpc2": lambda: S.hpc2(), "hpc4": lambda: S.hpc4(),
                 "hpc3": lambda: S.hpc3(R.steps_from(roots["hpc2"], S.hpc2())),
                 "hpc5": lambda: S.hpc5({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
                 "e3": lambda: S.e3(launched_step(roots["e3"]) or R.steps_from(roots["hpc2"], S.hpc2())[("t2", "revised")]),
                 "hpc6": lambda: S.hpc6(R.steps_from(roots["hpc2"], S.hpc2())), "hpc7": lambda: S.hpc7(),
                 "hpc8": lambda: S.hpc8(R.steps_from(roots["hpc4"], S.hpc4())), "hpc9": lambda: S.hpc9(R.steps_from(roots["hpc4"], S.hpc4())),
-                "e3r": lambda: S.e3r(launched_step(roots["e3r"]) or R.steps_from(roots["hpc4"], S.hpc4())[("t3", "revised+hr")])}
+                "e3r": lambda: S.e3r(launched_step(roots["e3r"]) or R.steps_from(roots["hpc4"], S.hpc4())[("t3", "revised+hr")]),
+                "hpc10": lambda: S.hpc10({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())})}
     for name, root in roots.items():
         if not (root / "runs").exists():
             continue
@@ -190,7 +191,7 @@ def bars(plt, rows, title, path, label_of=lambda row: SHORT.get(row["config"], r
     return {label_of(row): (row["final"]["mean"], row["final"]["sd"], row["done"]) for row in rows}
 
 
-MAIN_SOURCES = ("hpc3", "hpc5", "hpc8")      # one simulated day, test split: the seeds of a configuration may come from several
+MAIN_SOURCES = ("hpc3", "hpc5", "hpc8", "hpc10")      # one simulated day, test split: the seeds of a configuration may come from several
 OURS = ("revised", "revised_restart90")
 
 
@@ -503,6 +504,77 @@ def scarcity_figure(plt, found, out):
     return summary
 
 
+def regime_figure(plt, found, out):
+    """Where the hybrid order pays off (hpc6 on EuroSAT and HumAID, hpc9 on RESISC45): the end accuracy against the
+    within-plane concentration (the default 5 from the main table), and against the hybrid satellites' memory."""
+    alpha_runs = {}
+    for name in ("hpc6", "hpc9", "hpc10"):
+        if name not in found:
+            continue
+        session, data = found[name]
+        for run in session.runs:
+            result = data["runs"].get(run.label)
+            if run.satellite_alpha and R.usable(result) and result["status"] != "DIVERGED" and run.hours == 24.0:
+                alpha_runs.setdefault((run.task, run.config, run.head_rows, run.satellite_alpha), {})[run.seed] = result["final"]
+    if not alpha_runs:
+        return None
+    main = merged_main(found)
+    for (task, config, rule), entry in main.items():   # the default concentration, on the seeds the sweep used
+        if any(key[:3] == (task, config, rule) for key in alpha_runs):
+            seeds = {seed for key, values in alpha_runs.items() if key[:3] == (task, config, rule) for seed in values}
+            values = {seed: result["final"] for seed, result in entry["seeds"].items() if seed in seeds}
+            if values:
+                alpha_runs[task, config, rule, 5.0] = values
+    panels = sorted({(task, rule) for task, _, rule, _ in alpha_runs}, key=lambda key: ("t2", "t3", "t1").index(key[0]))
+    memory = {}
+    if "hpc6" in found:
+        session, data = found["hpc6"]
+        for run in session.runs:
+            result = data["runs"].get(run.label)
+            if run.config in ("revised_hmore", "revised_hless", "revised_hless2", "nosearch_hmore", "nosearch_hless", "nosearch_hless2") and R.usable(result):
+                memory.setdefault(run.config, {})[run.seed] = result["final"]
+        for config in ("revised", "revised_nosearch"):
+            entry = main.get(("t2", config, False))
+            if entry:
+                memory[config] = {seed: result["final"] for seed, result in entry["seeds"].items() if seed in (42, 43, 44)}
+    figure, axes = plt.subplots(1, len(panels) + (1 if memory else 0), figsize=(4.6 * (len(panels) + (1 if memory else 0)), 3.6), squeeze=False)
+    summary = {"alpha": {}, "memory": {}}
+    for axis, (task, rule) in zip(axes[0], panels):
+        for config in ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "per_node"):
+            points = sorted((alpha, values) for (t, c, r, alpha), values in alpha_runs.items() if t == task and c == config and r == rule)
+            if not points:
+                continue
+            colour, marker, style = COLOURS[config]
+            means = [100 * statistics.mean(values.values()) for _, values in points]
+            axis.plot([alpha for alpha, _ in points], means, color=colour, marker=marker, linestyle=style, label=SHORT[config])
+            summary["alpha"][f"{task}{'+hr' if rule else ''}:{config}"] = {f"{alpha:g}": {"mean": mean, "seeds": len(values)} for (alpha, values), mean in zip(points, means)}
+        seeds = max((len(values) for (t, _, r, _), values in alpha_runs.items() if t == task and r == rule), default=0)
+        axis.set_xscale("log")
+        axis.set_xlabel("Within-plane concentration α (small: weak satellites hold other classes)")
+        axis.set_ylabel("Test accuracy after a day (%)")
+        axis.set_title(f"{S.TASK_NAMES[task]}{', head rows' if rule else ''}: data spread in a plane ({seeds} seed{'s' if seeds > 1 else ''})", fontsize=8)
+        axis.legend(fontsize=6)
+    if memory:
+        axis = axes[0][-1]
+        levels = ("hmore", "", "hless", "hless2")
+        for family, colour, style in (("revised", "#6a4ce2", "-"), ("nosearch", "#6a4ce2", ":")):
+            names = [(f"{family}_{level}" if level else ("revised" if family == "revised" else "revised_nosearch")) for level in levels]
+            means = [100 * statistics.mean(memory[name].values()) if memory.get(name) else None for name in names]
+            xs = [index for index, mean in enumerate(means) if mean is not None]
+            axis.plot(xs, [means[index] for index in xs], color=colour, linestyle=style, marker="X", label="Revised" + (", no search" if family == "nosearch" else ""))
+            summary["memory"][family] = dict(zip(["one more", "default", "one less", "two less"], means))
+        axis.set_xticks(range(4))
+        axis.set_xticklabels(["one step\nmore", "default", "one step\nless", "two steps\nless"])
+        axis.set_xlabel("Memory of the hybrid (GPU) satellites")
+        axis.set_ylabel("Test accuracy after a day (%)")
+        axis.set_title("EuroSAT: how many blocks hybrid satellites backpropagate", fontsize=8)
+        axis.legend(fontsize=6)
+    figure.tight_layout()
+    figure.savefig(out / "regime.png")
+    plt.close(figure)
+    return summary
+
+
 def fault_figure(plt, found, out, name="e3", filename="faults.png"):
     """E3 in two panels: the test accuracy after a day under every fault, with and without protection (a diverged run
     is counted apart and named above its bar), and the curves of the worst faults on seed 42 with the number of
@@ -636,7 +708,7 @@ def main(argv=None):
     for name, builder in (("step_sensitivity", lambda: step_figure(plt, found, out)), ("tuned_best", lambda: tuned_figure(plt, found, out)),
                           ("main", lambda: main_figures(plt, found, out)), ("cost", lambda: cost_figure(plt, found, out)),
                           ("curves", lambda: curve_figure(plt, found, out)), ("scarcity", lambda: scarcity_figure(plt, found, out)),
-                          ("held_out", lambda: held_figure(plt, found, out)), ("faults", lambda: fault_figure(plt, found, out)),
+                          ("held_out", lambda: held_figure(plt, found, out)), ("regime", lambda: regime_figure(plt, found, out)), ("faults", lambda: fault_figure(plt, found, out)),
                           ("faults_t3", lambda: fault_figure(plt, found, out, "e3r", "faults_t3.png")),
                           ("topology", lambda: topology_figure(plt, args.results, out))):
         summary[name] = builder()

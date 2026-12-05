@@ -633,5 +633,35 @@ def hpc9(steps):
     return Session("hpc9", "RESISC45：面内数据差异与两个仿真日", tuple(runs), (), (), notes, (), tuple(contrasts))
 
 
+# --- hpc10: what the forward-only satellites add on RESISC45; HumAID's data spread with three seeds (2026-12-05) ---------------
+REGIME_T1 = ("ideal", "backbone", "backbone_mom90", "revised")
+
+
+def hpc10(steps):
+    """(a) RESISC45 with the head rule, five seeds: the revised method without the forward-only satellites (``no_z``:
+    half of every plane's satellites and their data are gone), and, as an exploration that changes the hardware
+    assumption, with forward-only satellites that backpropagate the top blocks (``ztop``, three seeds); both at the
+    revised method's step. (b) HumAID's within-plane spread (hpc6 ran seed 42) on seeds 43 and 44, and the
+    momentum baseline on all three. ``steps``: hpc2 and hpc4 together."""
+    needed = [("t3", "revised+hr")] + [("t1", config) for config in REGIME_T1]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc2 and hpc4 first")
+    runs, contrasts, labels = [], [], {}
+    for config, seeds in (("revised_noz", SEEDS), ("revised_ztop", SEEDS[:3])):
+        for seed in seeds:
+            label = run_label("t3", config, head_rows=True, seed=seed)
+            runs.append(Run(label, "t3", config, seed=seed, server_lr=steps["t3", "revised+hr"], eval_split="test", head_rows=True))
+            labels[config, seed] = label
+    for alpha in ALPHAS:
+        for config in REGIME_T1:
+            for seed in (SEEDS[:3] if config == "backbone_mom90" else SEEDS[1:3]):
+                label = run_label("t1", config, seed=seed) + f"-sa{alpha:g}"
+                runs.append(Run(label, "t1", config, seed=seed, server_lr=steps["t1", config], eval_split="test", satellite_alpha=alpha))
+    notes = ("RESISC45，分类头按类别平均，测试集，24 个仿真小时；去掉推理芯片卫星和推理芯片卫星反传最上面几层，都用修订后的方法的步长。和主表（hpc5、hpc8）同样的种子比较。",
+             "HumAID 的面内数据差异：hpc6 跑了种子 42，这里补种子 43、44，并加上只让强星训练加动量（三个种子）。")
+    return Session("hpc10", "RESISC45：推理芯片卫星带来了什么；HumAID 的面内数据差异", tuple(runs), (), (), notes, (), tuple(contrasts))
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
-            "e3r": e3r}
+            "e3r": e3r, "hpc10": hpc10}
