@@ -22,6 +22,10 @@ ROOTS = (T.R, FEEDBACK / "5_HPC_resluts_2")   # the morning's sessions, then the
 CLASSES = ("B", "H", "Z")
 COUNT = {"B": 12, "H": 48, "Z": 60}   # satellites of each class in the 120 of scenario s1
 SEEDS = range(42, 47)
+# Our method's cheaper forms, next to the rows of baselines.py: without the inference-chip satellites (hpc42, hpc43) and
+# with the step search on one batch (hpc56)
+ROWS = B.ROWS[:2] + (("all_probe1_avg", "我们的方法，只在一个批次上测步长", "混合阶（按层、跟着轨道）"),
+                     ("all_noz_avg", "我们的方法，去掉推理芯片卫星", "混合阶（按层、跟着轨道）")) + B.ROWS[2:]
 
 
 def argument(name, default=None):
@@ -55,6 +59,7 @@ def run_cost(run, bench):
     search, depth, scale = "line" in variants or "line_b" in variants, bench["depth"], 24.0 / float(config["hours"])
     q_scale = (1 + config.get("q", 2)) / (1 + bench["q"])   # the zeroth-order part grows with the directions per step
     keys = bench["by_key"]
+    probe_batches = 1 if "probe1" in variants else 0
     totals = {k: {"participations": 0.0, "seconds": 0.0, "flops": 0.0, "seconds_shared": 0.0, "flops_shared": 0.0, "memory": 0,
                   "operations": {}} for k in CLASSES}
     missing = set()
@@ -78,7 +83,15 @@ def run_cost(run, bench):
             cell["seconds"] += scale * seconds
             cell["flops"] += scale * flops
             cell["operations"][op] = cell["operations"].get(op, 0) + scale
-            if not (op == "head" and "probe" in ops):   # shared with the probe's pass at the model
+            if op == "head" and "probe" in ops:   # the probe's pass at the model is the one the head trains from
+                if probe_batches and not bench.get("max_length"):   # vision: a probe on one batch shares one of the head's E passes
+                    infer = keys["infer"]
+                    cell["seconds_shared"] += scale * (seconds - infer["median_s"])
+                    cell["flops_shared"] += scale * (flops - infer["flops"])
+            elif op == "probe" and probe_batches:   # a probe on one of the E batches: 3 forward passes instead of 3E
+                cell["seconds_shared"] += scale * seconds * probe_batches / bench["E"]
+                cell["flops_shared"] += scale * flops * probe_batches / bench["E"]
+            else:
                 cell["seconds_shared"] += scale * seconds
                 cell["flops_shared"] += scale * flops
             memory = got["working_bytes_full_length"] or got["working_bytes"] or 0
@@ -98,7 +111,7 @@ def table(bench):
         if task not in bench:
             continue
         rows = []
-        for config, name, family in B.ROWS:
+        for config, name, family in ROWS:
             label_config = B.MOVED.get(task, {}).get(config, config)
             costs, accs, served, missing, where = [], [], [], set(), set()
             for seed in SEEDS:
