@@ -115,13 +115,13 @@ class Run:
             extra.insert(0, "分类头按类别平均")
         if self.pi_b is not None:
             extra.insert(0, f"强星受邀概率 {self.pi_b:g}")
-        if self.gs3:
+        if self.gs3 and "（1 个地面站）" not in CONFIGS[self.config][2]:
             extra.insert(0, "3 个地面站")
         if self.faults:
             extra.insert(0, f"故障 {self.faults}，{'有' if self.protect else '无'}保护")
         if self.satellite_alpha is not None:
             extra.insert(0, f"面内数据差异 α={self.satellite_alpha:g}")
-        return f"{data} · {CONFIGS[self.config][2]} · " + "，".join(extra)
+        return f"{data} · {config_text(self.config, self.gs3)} · " + "，".join(extra)
 
     def resources(self):
         """Files a run creates on first use and others then read: the trace, the task's prepared data, the
@@ -178,6 +178,12 @@ class Session:
 
     def run(self, label):
         return next(run for run in self.runs if run.label == label)
+
+
+def config_text(config, gs3=False):
+    """A configuration in plain words; with three ground stations the ground server's name says three, not one."""
+    text = CONFIGS[config][2]
+    return text.replace("（1 个地面站）", "（3 个地面站）") if gs3 else text
 
 
 def tag(task, zonly=False):

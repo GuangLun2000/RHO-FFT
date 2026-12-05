@@ -297,7 +297,8 @@ def config_name(key):
     faults = [rule for rule in rules if rule not in ("hr", "3gs") and not rule.startswith(("sa", "pib"))]
     alphas = [rule[2:] for rule in rules if rule.startswith("sa")]
     scarce = [rule[3:] for rule in rules if rule.startswith("pib")]
-    return (S.CONFIGS[base][2] + ("，分类头按类别平均" if "hr" in rules else "") + ("，3 个地面站" if "3gs" in rules else "")
+    return (S.config_text(base, "3gs" in rules) + ("，分类头按类别平均" if "hr" in rules else "")
+            + ("，3 个地面站" if "3gs" in rules and "地面站" not in S.CONFIGS[base][2] else "")
             + "".join(f"，故障 {rule.rstrip('!')}{'（无保护）' if rule.endswith('!') else '（有保护）'}" for rule in faults)
             + "".join(f"，面内数据差异 α={alpha}" for alpha in alphas) + "".join(f"，强星受邀概率 {value}" for value in scarce))
 

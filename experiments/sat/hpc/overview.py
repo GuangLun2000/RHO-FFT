@@ -305,7 +305,7 @@ def main_markdown(rows, contrasts):
             lines += [f"## {S.TASK_NAMES[task]}{'，分类头按类别平均' if rule else ''}", "",
                       "| 配置 | 步长 | 种子 | 结束时（%） | 全天平均（%） | 到理想 95% 的小时 | 会话 |", "| --- | --- | --- | --- | --- | --- | --- |"]
             for row in chosen:
-                name = S.CONFIGS.get(row["config"].replace("+3gs", ""), (None, None, row["config"]))[2] + ("，3 个地面站" if "+3gs" in row["config"] else "")
+                name = S.config_text(row["config"].replace("+3gs", ""), "+3gs" in row["config"]) if row["config"].replace("+3gs", "") in S.CONFIGS else row["config"]
                 final = f"{100 * row['final']['mean']:.1f} ± {100 * row['final']['sd']:.1f}" + (f"（{len(row['diverged'])} 个发散）" if row["diverged"] else "")
                 auc = f"{100 * row['auc']['mean']:.1f}" if row["auc"] else ""
                 reach = (f"{row['reach_95']['mean']:.1f}" if row["reach_95"] else "") + (f"（{row['never_reached']} 个没到）" if row["never_reached"] else "")
@@ -318,8 +318,9 @@ def main_markdown(rows, contrasts):
                 for item in chosen_contrasts:
                     verdict = "成立" if item["holds"] else "反过来成立" if item["reversed"] else "无法判断"
                     se = f"{100 * item['se']:.2f}" if item["se"] is not None else ""
-                    lines.append(f"| {S.CONFIGS[item['ours']][2]} 对 {S.CONFIGS.get(item['other'].replace('+3gs', ''), (None, None, item['other']))[2]}"
-                                 f"{'，3 个地面站' if '+3gs' in item['other'] else ''} | {item['n']} | {100 * item['mean']:+.2f} | {se} | {verdict} |")
+                    other = item["other"].replace("+3gs", "")
+                    other = S.config_text(other, "+3gs" in item["other"]) if other in S.CONFIGS else item["other"]
+                    lines.append(f"| {S.CONFIGS[item['ours']][2]} 对 {other} | {item['n']} | {100 * item['mean']:+.2f} | {se} | {verdict} |")
                 lines.append("")
     return "\n".join(lines) + "\n"
 
@@ -399,6 +400,42 @@ def curve_figure(plt, found, out):
         axis.legend(loc="lower right", fontsize=6)
     figure.tight_layout()
     figure.savefig(out / "curves.png")
+    plt.close(figure)
+    return summary
+
+
+def long_figure(plt, found, out):
+    """Two simulated days (hpc9, RESISC45 with the head rule, three seeds): does the backbone-only method catch up
+    given time? Accuracy over the hours, mean over seeds, each method at its selected step."""
+    if "hpc9" not in found:
+        return None
+    session, data = found["hpc9"]
+    curves = {}
+    for run in session.runs:
+        result = data["runs"].get(run.label)
+        if run.hours == 48.0 and R.usable(result) and result.get("curve"):
+            curves.setdefault(run.config, []).append(result["curve"])
+    if not curves:
+        return None
+    figure, axis = plt.subplots(figsize=(6.0, 3.9))
+    summary = {}
+    for config in ("ideal", "revised", "per_node", "backbone", "backbone_mom90"):
+        if len(curves.get(config, [])) < 2:
+            continue
+        length = min(len(curve) for curve in curves[config])
+        hours = [curves[config][0][index][0] for index in range(length)]
+        mean = [100 * statistics.mean(curve[index][1] for curve in curves[config]) for index in range(length)]
+        colour, marker, style = COLOURS[config]
+        axis.plot(hours, mean, color=colour, linestyle=style, linewidth=2.0 if config == "revised" else 1.1,
+                  label=f"{SHORT[config]} (n={len(curves[config])})")
+        summary[config] = {"24h": next((value for hour, value in zip(hours, mean) if abs(hour - 24.0) < 1e-6), None), "48h": mean[-1]}
+    axis.axvline(24.0, color="#999999", linewidth=0.8, linestyle=":")
+    axis.set_xlabel("Simulated hours")
+    axis.set_ylabel("Test accuracy, mean over seeds (%)")
+    axis.set_title("RESISC45, head rows by class: two simulated days", fontsize=9)
+    axis.legend(loc="lower right", fontsize=7)
+    figure.tight_layout()
+    figure.savefig(out / "two_days.png")
     plt.close(figure)
     return summary
 
@@ -708,6 +745,7 @@ def main(argv=None):
                           ("curves", lambda: curve_figure(plt, found, out)), ("scarcity", lambda: scarcity_figure(plt, found, out)),
                           ("held_out", lambda: held_figure(plt, found, out)), ("regime", lambda: regime_figure(plt, found, out)), ("faults", lambda: fault_figure(plt, found, out)),
                           ("faults_t3", lambda: fault_figure(plt, found, out, "e3r", "faults_t3.png")),
+                          ("two_days", lambda: long_figure(plt, found, out)),
                           ("topology", lambda: topology_figure(plt, args.results, out))):
         summary[name] = builder()
         print(f"{name}: {'drawn' if summary[name] else 'no data yet'}")
