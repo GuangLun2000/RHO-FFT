@@ -65,6 +65,13 @@ def fake_steps53():
     return steps, top
 
 
+def fake_steps55():
+    """hpc55's inputs: hpc54's selections, zeroth-order flooding at the top of its grid."""
+    built = S.hpc54()
+    top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in built.tunings}
+    return {key: (value if key == ("t4", "zo_flood") else 30.0) for key, value in top.items()}, top
+
+
 @pytest.mark.parametrize("session", [S.hpc1(), S.hpc2(), S.hpc3(fake_steps()), S.hpc4(), S.hpc5(fake_steps5()), S.e3(3.0), S.hpc6(fake_steps()),
                                      S.hpc7(), S.hpc8(fake_steps5()), S.hpc9(fake_steps5()), S.e3r(30.0),
                                      S.hpc10({**fake_steps(), **fake_steps5()}), S.hpc11(fake_steps5()),
@@ -114,11 +121,11 @@ def fake_steps53():
                                      S.hpc48({key: 100.0 for key in S.UPWARD}, {("t3", "per_node_brief+hr"): 100.0, ("t1", "zo_flood"): 300.0,
                                                                                 ("t1", "revised_all"): 100.0, ("t3", "per_node_all+hr"): 300.0}),
                                      S.hpc49(), S.hpc50(*fake_steps50()), S.hpc51(*fake_steps51()),
-                                     S.hpc52(), S.hpc53(*fake_steps53())],
+                                     S.hpc52(), S.hpc53(*fake_steps53()), S.hpc54(), S.hpc55(*fake_steps55())],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
                               "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48", "hpc49", "hpc50", "hpc51",
-                              "hpc52", "hpc53"])
+                              "hpc52", "hpc53", "hpc54", "hpc55"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -160,6 +167,18 @@ def test_the_larger_constellation_is_a_switch_of_its_own():
     grids, tests = S.hpc52(), S.hpc53(*fake_steps53())
     assert all(run.scenario == "s3" and "-n240-" in run.label for run in grids.runs + tests.runs)
     assert sum(run.label.startswith("tune-") for run in tests.runs) == 1 and len(tests.runs) == 1 + 3 * 5 * 5
+
+
+def test_the_larger_text_model_is_a_task_of_its_own():
+    """t4 is T1 on SmolLM3-3B: the same data, prompts and client step, upstream HO-FL's cuts for that model."""
+    from ho_fl.config import SPECS
+    from ho_fl.sat.config import TASKS, TINY_TASKS
+    t1, t4 = TASKS["t1"], TASKS["t4"]
+    assert (t4.kind, t4.dataset, t4.lr, t4.max_length, t4.model) == (t1.kind, t1.dataset, t1.lr, t1.max_length, "smollm3")
+    assert list(t4.ladder) == SPECS["smollm3"][3] + [SPECS["smollm3"][2]] == [9, 18, 27, 36] and "t4" in TINY_TASKS
+    tests = S.hpc55(*fake_steps55())
+    assert len(tests.runs) == 5 * 5 + 1 and all(run.task == "t4" for run in tests.runs)
+    assert [run.server_lr for run in tests.runs if run.label.startswith("tune-")] == [3000.0]
 
 
 def test_the_invitation_scale_multiplies_every_class_up_to_one():

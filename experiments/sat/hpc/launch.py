@@ -216,6 +216,12 @@ def build_session(name, tuned_from=None):
         grids = S.hpc49()
         top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in grids.tunings}
         return S.hpc50(R.steps_from(tuned_from, grids), top)
+    if name == "hpc55":
+        if not tuned_from or "+" in str(tuned_from):
+            raise SystemExit("hpc55 takes its server steps from hpc54: give --tuned-from <root of the hpc54 session>")
+        grids = S.hpc54()
+        top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in grids.tunings}
+        return S.hpc55(R.steps_from(tuned_from, grids), top)
     if name == "hpc53":
         if not tuned_from or "+" in str(tuned_from):
             raise SystemExit("hpc53 takes its server steps from hpc52: give --tuned-from <root of the hpc52 session>")

@@ -10,7 +10,7 @@ and what else differs (server step, seed, invitation probability of the backbone
 """
 from dataclasses import dataclass, field
 
-TASK_NAMES = {"t1": "HumAID", "t2": "EuroSAT", "t3": "RESISC45"}
+TASK_NAMES = {"t1": "HumAID", "t2": "EuroSAT", "t3": "RESISC45", "t4": "HumAID（SmolLM3-3B）"}
 DEFAULT_PI = {"B": 0.5, "H": 0.125, "Z": 0.1}   # SatConfig's invitation probabilities (brief v2, section 1.2)
 
 # key -> (method, variants, what it is in plain words)
@@ -108,6 +108,7 @@ SCENARIO_SIZE = {"s3": 2.0}   # how many times s1's participants a round has
 # Wall minutes of a run of 24 simulated hours on one GPU by itself (Zenith MI355X, 2026-12-04, without the start-up;
 # HumAID from the A100 estimate of docs/reports/P-S4.md). Only the order of the queue and the projection depend on it.
 MINUTES_PER_DAY = {"t1": 16.0, "t2": 4.5, "t3": 5.0}   # measured in hpc1 (2026-12-05), three runs sharing one MI355X
+MINUTES_PER_DAY["t4"] = 2 * MINUTES_PER_DAY["t1"]       # a model twice the size (not measured yet)
 SLOWER = {"zo_flood": 2.8, "per_node_brief": 2.8, "zo_flood_nozo": 2.0}   # most participants run forward passes along random directions
 EVALUATES_TWELVE = {"neighbour": {"t1": 3.0, "t2": 2.0, "t3": 2.0}}     # twelve replicas to evaluate instead of one
 
@@ -208,7 +209,7 @@ class Run:
         return (trace, f"task:{self.task}", f"partition:{self.task}:{'zonly' if self.zonly else 'base'}:{self.seed}")
 
     def expected_minutes(self):
-        slower = SLOWER.get(self.config, 1.0) if self.task == "t1" else 1.0
+        slower = SLOWER.get(self.config, 1.0) if self.task in ("t1", "t4") else 1.0
         if self.q is not None:   # forward passes along the directions grow with q (one plus q per step)
             slower *= (1 + self.q) / 3
         slower *= SCENARIO_SIZE.get(self.scenario, 1.0)   # participants per round grow with the constellation
@@ -2308,9 +2309,58 @@ def hpc53(steps52, top52):
     return Session("hpc53", "两倍大的星座（240 颗）：测试", tuple(runs), tuple(tunings), (), notes)
 
 
+# --- hpc54 and hpc55: the text task on a model twice the size (2026-12-05, afternoon) --------------------------------------
+LARGER = "t4"   # HumAID on SmolLM3-3B (config.TASKS)
+# (configuration whose grid selects the step, configuration of the test runs, grid)
+LARGER_CONFIGS = (("revised_all", "all_avg", STEPS_LONG), ("backbone", "backbone_avg", STEPS_LONG), ("per_node_all", "per_node_all_avg", STEPS_LONG),
+                  ("ideal", "ideal_avg", STEPS_LONG), ("zo_flood", "zo_flood", STEPS_ZO_LONG))
+
+
+def hpc54():
+    """Server-step grids for HumAID on SmolLM3-3B (36 blocks, twice Qwen2.5-1.5B; the same data, prompts, partition,
+    batches and client step, upstream HO-FL's cuts 9, 18 and 27): validation, 12 simulated hours, seed 42, steps 1 to 300 (zeroth-order
+    flooding to 1000). Our method, the strong satellites alone, hybrid by node under HO-FL's rule, the ideal and
+    zeroth-order flooding: whether the order of the methods, and the distance of forward-only training, hold on a
+    larger model. hpc55 tests at the selected steps."""
+    runs, tunings = [], []
+    for config, _, grid_steps in LARGER_CONFIGS:
+        labels = []
+        for step in grid_steps:
+            runs.append(Run(run_label(LARGER, config, server_lr=step, prefix="tune-"), LARGER, config, hours=TUNE_HOURS, server_lr=step))
+            labels.append((step, runs[-1].label))
+        tunings.append(Tuning(LARGER, config, tuple(labels)))
+    notes = ("HumAID 换成 SmolLM3-3B（36 层，约为 Qwen2.5-1.5B 的两倍）：数据、提示、划分、每颗卫星的批次、客户端步长都和 HumAID 主实验相同，分界用 HO-FL 原代码给这个模型的 9、18、27 层（层数的 1/4、1/2、3/4）。",
+             "选服务器步长：验证集，12 个仿真小时，种子 42，步长 1 到 300（纯零阶泛洪到 1000）。我们的方法、只让强星训练、按节点混合（HO-FL 的一阶规则、步长搜索）、"
+             "理想中心化、纯零阶泛洪。hpc55 用选出的步长测试。")
+    return Session("hpc54", "更大的语言模型（SmolLM3-3B）：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc55(steps54, top54):
+    """The test runs of hpc54's grids: HumAID on SmolLM3-3B, test split, 24 simulated hours, seeds 42 to 46, at the
+    steps hpc54 selected (``steps54``: ``{("t4", config): step}``; ``top54``: the largest step each grid tried); the
+    in-orbit configurations evaluate the served average too. Where a selected step is the largest tried, one more
+    grid run a step above it, as the selection rule asks."""
+    missing = sorted((LARGER, config) for config, _, _ in LARGER_CONFIGS if (LARGER, config) not in steps54)
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give the root of hpc54")
+    runs, tunings, edge = [], [], []
+    for tuned, config, _ in LARGER_CONFIGS:
+        step = steps54[LARGER, tuned]
+        for seed in SEEDS:
+            runs.append(Run(run_label(LARGER, config, seed=seed), LARGER, config, seed=seed, eval_split="test", server_lr=step))
+        if step == top54[LARGER, tuned]:
+            following = NEXT_STEP[step]
+            runs.append(Run(run_label(LARGER, tuned, server_lr=following, prefix="tune-"), LARGER, tuned, hours=TUNE_HOURS, server_lr=following))
+            tunings.append(Tuning(LARGER, tuned, ((following, runs[-1].label),)))
+            edge.append(f"{tuned}: {step:g} -> {following:g}")
+    notes = ("HumAID（SmolLM3-3B），测试集，24 个仿真小时，种子 42 到 46，用 hpc54 选出的步长；在轨的配置同时评估一个轨道周期的平均模型。",
+             "选出的步长是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
+    return Session("hpc55", "更大的语言模型（SmolLM3-3B）：测试", tuple(runs), tuple(tunings), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
-            "hpc52": hpc52, "hpc53": hpc53}
+            "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55}

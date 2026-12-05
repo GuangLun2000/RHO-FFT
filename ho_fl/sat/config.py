@@ -65,16 +65,20 @@ TASKS = {
     "t2": Task("t2", "vision", "vit", "eurosat", 12, (3, 6, 9, 12), 1e-4, 0.01),
     # RESISC45: the harder image task of gate G3, the same model and settings as T2 (added on 2026-12-05)
     "t3": Task("t3", "vision", "vit", "resisc45", 12, (3, 6, 9, 12), 1e-4, 0.01),
+    # HumAID on SmolLM3-3B (added on 2026-12-05): T1 on a model twice the size; data, prompts, partition, batches and
+    # client step as T1, the cuts of upstream HO-FL for this model (ho_fl.config.SPECS)
+    "t4": Task("t4", "text", "smollm3", "humaid", 36, (9, 18, 27, 36), 1e-5, 0.08, max_length=192),
 }
 # Trainable parameters of the real models: (LoRA parameters per block, parameters of the head). A run takes its
 # sizes from the loaded model; these are for tables that are computed without loading one.
-NOMINAL_PARAMETERS = {"t1": (38912, 0), "t2": (24576, 7690), "t3": (24576, 34605)}
+NOMINAL_PARAMETERS = {"t1": (38912, 0), "t2": (24576, 7690), "t3": (24576, 34605), "t4": (53248, 0)}
 
 # The same tasks on the synthetic assets of ``ho_fl.sat.testing``: 12-block models, so the cut table is T2's.
 TINY_TASKS = {
     "t1": Task("t1", "text", "opt", "humaid", 12, (3, 6, 9, 12), 1e-5, 0.04, max_length=32),
     "t2": Task("t2", "vision", "vit", "eurosat", 12, (3, 6, 9, 12), 1e-4, 0.01),
     "t3": Task("t3", "vision", "vit", "resisc45", 12, (3, 6, 9, 12), 1e-4, 0.01),   # uses the tiny EuroSAT images
+    "t4": Task("t4", "text", "opt", "humaid", 12, (3, 6, 9, 12), 1e-5, 0.08, max_length=32),
 }
 
 
