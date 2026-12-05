@@ -1927,8 +1927,36 @@ def hpc44(steps):
     return Session("hpc44", "主表换五个没用过的种子（47 到 51）", tuple(runs), (), (), notes)
 
 
+
+# --- hpc45: the ladder of the GPU satellites' memory on EuroSAT and HumAID (2026-12-05) ------------------------------
+def hpc45(steps):
+    """The ladder of the GPU satellites' memory on the other two tasks, in the settings whose spread leaves room above
+    hybrid by node: EuroSAT at spread 0.1 and HumAID at spread 0.5 (hpc41 measured it on RESISC45 only). One rung
+    more, one and two less, five seeds, through the served average, at the method's step (hpc26); the default rung,
+    hybrid by node (no rung), the static version, the backbone and the ideal of the same settings are in hpc30,
+    hpc34, hpc39 and hpc41. HumAID's ladder is (8, 16, 24, 28) of 28 blocks: a GPU satellite backpropagates 28/20
+    blocks idle/imaging one rung more, 20/12 by default, 12/4 and 4/0 one and two rungs less. Prediction, written
+    before the runs: on both tasks every rung is ahead of the rung below it (served), and the static version is
+    close to one rung less, as on RESISC45. ``steps``: hpc26's."""
+    needed = [("t2", "revised_all"), ("t1", "revised_all")]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc26's root")
+    runs = []
+    for task, alpha in (("t2", 0.1), ("t1", 0.5)):
+        for config in LADDER_SERVED:
+            for seed in SEEDS:
+                runs.append(Run(run_label(task, config, seed=seed) + f"-sa{alpha:g}", task, config, seed=seed, eval_split="test",
+                                satellite_alpha=alpha, server_lr=steps[task, "revised_all"]))
+    notes = ("测试集，24 个仿真小时，种子 42 到 46；每次运行同时评估复本和卫星提供的平均模型（训练不变）。",
+             "GPU 卫星的显存阶梯在另外两个任务上：EuroSAT 面内数据差异 0.1、HumAID 面内数据差异 0.5（这两个设置里按节点混合和理想中心化之间有余地）；"
+             "多一档、少一档、少两档，我们的方法的步长（hpc26）。默认一档、按节点混合、静态分界、只让强星训练、理想中心化在 hpc30、hpc34、hpc39、hpc41。",
+             "HumAID 的模型有 28 层，阶梯是 8、16、24、28：GPU 卫星能反传的层数（空闲 / 成像）多一档 28/20、默认 20/12、少一档 12/4、少两档 4/0。",
+             "事先写下的预测：两个任务上每多一档都比低一档好（平均模型），静态分界和少一档差不多，和 RESISC45（hpc41）一样。")
+    return Session("hpc45", "显存阶梯换到 EuroSAT（差异 0.1）和 HumAID（差异 0.5）", tuple(runs), (), (), notes)
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
-            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44}
+            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45}
