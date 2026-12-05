@@ -494,7 +494,7 @@ def scarcity_figure(plt, found, out):
     """Fewer backbone satellites (their invitation probability from 0.5 down to 0.05): EuroSAT (hpc3) and RESISC45
     (hpc8; the point at 0.5 is the main comparison of hpc5 and hpc8)."""
     table = day_runs(found, lambda run: None if run.zonly or run.head_rows else (run.task, run.config, run.pi_b if run.pi_b is not None else 0.5))
-    configs = ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_fixed90", "per_node")
+    configs = ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_trend", "revised_fixed90", "per_node")
     tasks = [task for task in ("t2", "t3") if any(key[0] == task and key[2] < 0.5 for key in table)]
     if not tasks:
         return None
@@ -543,7 +543,7 @@ def regime_figure(plt, found, out):
     """Where the hybrid order pays off (hpc6 on EuroSAT and HumAID, hpc9 on RESISC45): the end accuracy against the
     within-plane concentration (the default 5 from the main table), and against the hybrid satellites' memory."""
     alpha_runs = {}
-    for name in ("hpc6", "hpc9", "hpc10", "hpc11", "hpc17"):
+    for name in ("hpc6", "hpc9", "hpc10", "hpc11", "hpc16", "hpc17"):
         if name not in found:
             continue
         session, data = found[name]
@@ -575,7 +575,7 @@ def regime_figure(plt, found, out):
     figure, axes = plt.subplots(1, len(panels) + (1 if memory else 0), figsize=(4.6 * (len(panels) + (1 if memory else 0)), 3.6), squeeze=False)
     summary = {"alpha": {}, "memory": {}}
     for axis, (task, rule) in zip(axes[0], panels):
-        for config in ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_noz", "revised_ztop", "per_node"):
+        for config in ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_trend", "revised_noz", "revised_ztop", "per_node"):
             points = sorted((alpha, values) for (t, c, r, alpha), values in alpha_runs.items() if t == task and c == config and r == rule)
             if not points:
                 continue

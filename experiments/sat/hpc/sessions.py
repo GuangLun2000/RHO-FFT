@@ -793,9 +793,10 @@ def hpc15():
 
 
 def hpc16(steps):
-    """The revised method with the search along the average of the past steps, five seeds, test split, one simulated
-    day, at the steps hpc15 selected: RESISC45 with and without the head rule, EuroSAT, HumAID; compared in the
-    overview with the main table's runs of the same seeds."""
+    """The revised method with the search along the average of the past steps, test split, one simulated day, at the
+    steps hpc15 selected: five seeds on RESISC45 with and without the head rule, EuroSAT and HumAID (the main table's
+    seeds), and three seeds where the method matters most on RESISC45: within-plane spreads 0.1 and 0.5 with the head
+    rule (hpc9's seeds) and backbone satellites invited with probability 0.1 and 0.05 (hpc8's seeds)."""
     keys = [("t3", "revised_trend"), ("t3", "revised_trend+hr"), ("t2", "revised_trend"), ("t1", "revised_trend")]
     missing = [key for key in keys if key not in steps]
     if missing:
@@ -803,9 +804,14 @@ def hpc16(steps):
     runs = [Run(run_label(task, "revised_trend", head_rows=rows, seed=seed), task, "revised_trend", seed=seed, eval_split="test", head_rows=rows,
                 server_lr=steps[task, "revised_trend" + ("+hr" if rows else "")])
             for task, rows in (("t3", False), ("t3", True), ("t2", False), ("t1", False)) for seed in SEEDS]
-    notes = ("沿过去各轮更新的平均方向测步长，测试集，24 个仿真小时，种子 42 到 46，用 hpc15 选出的步长；"
-             "和主表（hpc3、hpc5、hpc8）同样的种子比较。",)
-    return Session("hpc16", "沿平均方向测步长：五个种子", tuple(runs), (), (), notes)
+    runs += [Run(run_label("t3", "revised_trend", head_rows=True, seed=seed) + f"-sa{alpha:g}", "t3", "revised_trend", seed=seed, eval_split="test",
+                 head_rows=True, satellite_alpha=alpha, server_lr=steps["t3", "revised_trend+hr"]) for alpha in (0.1, 0.5) for seed in SEEDS[:3]]
+    runs += [Run(run_label("t3", "revised_trend", pi_b=pi_b, seed=seed), "t3", "revised_trend", seed=seed, eval_split="test", pi_b=pi_b,
+                 server_lr=steps["t3", "revised_trend"]) for pi_b in (0.1, 0.05) for seed in SEEDS[:3]]
+    notes = ("沿过去各轮更新的平均方向测步长，测试集，24 个仿真小时，用 hpc15 选出的步长：RESISC45（分类头按类别平均与否）、EuroSAT、HumAID 各五个种子，"
+             "和主表（hpc3、hpc5、hpc8）同样的种子比较；RESISC45 面内数据差异 α=0.1、0.5（分类头按类别平均，和 hpc9 同样的种子）"
+             "和强星受邀概率 0.1、0.05（和 hpc8 同样的种子）各三个种子。",)
+    return Session("hpc16", "沿平均方向测步长：主表、面内差异大、强星稀缺", tuple(runs), (), (), notes)
 
 
 # --- hpc17: forward-only satellites that backpropagate the top blocks, where their data differ most (2026-12-05) ------------
