@@ -89,7 +89,7 @@ if len(sys.argv) > 1:
         axis.grid(alpha=0.3)
     axes[0].set_ylabel("test accuracy after a day (%), mean ± sd, 5 seeds")
     axes[0].legend(fontsize=7, loc="lower right")
-    figure.suptitle("Each rung of GPU memory buys accuracy on every task; a cut that follows the orbit is worth about one rung", fontsize=11)
+    figure.suptitle("Vision: each rung of GPU memory buys accuracy, and a cut that follows the orbit is worth about one rung; HumAID: flat below the default, one seed of five collapses at the top rung", fontsize=11)
     figure.tight_layout()
     figure.savefig(sys.argv[1], dpi=150)
     print("saved", sys.argv[1])
