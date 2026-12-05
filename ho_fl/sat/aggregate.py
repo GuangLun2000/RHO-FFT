@@ -309,7 +309,9 @@ def advance(groups, reports, delivery, cfg, method, server_lr, probes=None, seen
     them compute the same extension: the replicas stay identical without exchanging anything more.
 
     With a fixed coefficient (``momentum``) and no search, every round adds that share of the group's previous
-    step: heavy-ball momentum, ``step <- fresh + momentum * previous step``. ``seen`` is what ``head_rows`` needs
+    step: heavy-ball momentum, ``step <- fresh + momentum * previous step``. With ``trend`` the group keeps, in place
+    of its last step, the average ``trend * average + (1 - trend) * step`` (the first round's step itself): the
+    probes are taken along it and the extension adds a share of it. ``seen`` is what ``head_rows`` needs
     (``weigh_terms``).
     """
     terms, found = {}, None
@@ -350,7 +352,11 @@ def advance(groups, reports, delivery, cfg, method, server_lr, probes=None, seen
         if beta:
             for name, tensor in previous.items():
                 new[name].add_(tensor, alpha=beta)
-        groups.place(group, new, {name: new[name] - state[name] for name in new})
+        step = {name: new[name] - state[name] for name in new}
+        if method.trend and previous:   # trend: the group keeps an average of its steps; probes and extension follow it
+            step = {name: (previous[name] * method.trend).add_(tensor, alpha=1.0 - method.trend) if name in previous else tensor
+                    for name, tensor in step.items()}
+        groups.place(group, new, step)
         if group == min(groups.ids):
             found = {"reports": len(held), "examples": examples, "loss": [value / examples for value in pooled] if examples else None,
                      "alpha": alpha, "case": case if previous else "no previous step", "kappa": kappa, "beta": beta}

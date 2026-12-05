@@ -79,6 +79,15 @@ Variant added on 2026-12-05, from the step grids of hpc2 and hpc4 (colab_results
                 methods, tested here with forward passes only). Why: a fixed 0.9 is the most accurate rule at small
                 server steps and diverges from step 10 on; the measured extension is safe at every step but turns
                 itself off often at small ones.
+    trend       with a search (``line``): the forward-only satellites probe, and the search extends, along a running
+                average of the past steps (each round keeps 0.9 of the old average and adds 0.1 of the step just
+                applied) instead of along the last step alone. Why (hpc7, colab_results_feedback/4_HPC_results/hpc7/
+                分析.md): at the steps where a fixed 0.9 is most accurate the probes along the last step say "uphill"
+                in 81 to 97 % of the rounds, because the last step swings across the valley; momentum gains from the
+                part of the steps that stays the same from round to round. The average keeps that part and cancels
+                the swings, so the probes can see it and size the extension along it, and still stop it when the
+                model would go uphill. Nothing more is sent: every satellite forms the average from the models it
+                receives.
     no_z        the forward-only satellites do not take part at all (brief: m7_no_z).
     hmore       the memory of a hybrid satellite, one ladder step more (hmore: idle cut 0, imaging cut 3 of 12 ViT
     hless       blocks) or less (hless: 6 and 9; hless2: 9 and 12): how much the depth a hybrid satellite can
@@ -115,6 +124,7 @@ class Method:
     fill: bool = False        # ground server: invitation probabilities scaled up to the number of reachable planes (m1_fill)
     h_shift: int = 0          # hybrid satellites' memory: their cuts move this many ladder steps (-1: more blocks first-order)
     restart: bool = False     # with a search and a fixed coefficient: none of the previous step when the probes say uphill
+    trend: float = 0.0        # with a search: probe and extend along an average of past steps, keeping this share of it each round
 
     @property
     def upstream_rule(self):
@@ -157,6 +167,7 @@ VARIANTS = {
     "hless": {"h_shift": 1},
     "hless2": {"h_shift": 2},
     "restart": {"restart": True},
+    "trend": {"trend": 0.9},
 }
 # Variants that cannot be combined: two searches, two fixed coefficients, and a fixed coefficient on a search whose
 # extension is switched off (``zo_zeroed`` with a search leaves the extension out; which of the two would hold?).
@@ -176,6 +187,9 @@ def resolve(key, variants=()):
         raise ValueError("A fixed coefficient and a switched-off extension exclude each other")
     if "restart" in chosen and not (searched and any(name in chosen for name in ("mom50", "mom90"))):
         raise ValueError("Variant 'restart' drops a fixed coefficient when the search's probes say uphill: it needs a search and mom50 or mom90")
+    if "trend" in chosen and not (searched and not any(name in chosen for name in ("mom50", "mom90", "zo_zeroed"))):
+        raise ValueError("Variant 'trend' moves the direction a search measures and extends along: it needs a search whose extension is used "
+                         "(no fixed coefficient, no zo_zeroed)")
     if "fo_only" in chosen and any(name in chosen for name in ("zo_zeroed", "line_b")):
         raise ValueError("fo_only switches the zeroth-order part off; zo_zeroed and line_b have nothing left to act on")
     for name in chosen:

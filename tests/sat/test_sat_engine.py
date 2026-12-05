@@ -582,9 +582,35 @@ def test_restart_drops_the_coefficient_when_the_probes_say_uphill():
             resolve("m7", variants)
 
 
+def test_trend_probes_and_extends_along_an_average_of_the_steps():
+    """``trend``: the group keeps 0.9 of its average step and adds 0.1 of the step just applied; the extension is a
+    share of that average, sized by the probes along it."""
+    from types import SimpleNamespace
+
+    name = "m.layers.0.w"
+    groups = Groups({name: torch.zeros(2)}, planes=1)
+    delivery = SimpleNamespace(beacons={0}, on_time={0}, zo_received={1})
+    method = resolve("m7", ["fo_mean", "line", "trend"])
+    assert method.trend == 0.9 and not METHODS["m7"].trend and not resolve("m7", ["fo_mean", "line"]).trend
+    far = [3.0, 2.0, 1.0]   # still falling at the last probe: alpha = 2
+    report = SimpleNamespace(delta={name: torch.tensor([1.0, 0.0])}, cut=0, zo=False)
+    _, found = advance(groups, {0: report}, delivery, None, method, 1.0, probes={1: {"losses": far, "examples": 1}})
+    assert found["beta"] == 0.0 and groups.step(0)[name].tolist() == [1.0, 0.0]   # the first round's step is the average
+    report = SimpleNamespace(delta={name: torch.tensor([0.0, 1.0])}, cut=0, zo=False)
+    _, found = advance(groups, {0: report}, delivery, None, method, 1.0, probes={1: {"losses": far, "examples": 1}})
+    # fresh [0, 1] is orthogonal to the average [1, 0] (kappa 0), so the extension is min(1, 2 - 0) = 1 of the average.
+    assert (found["alpha"], found["kappa"], found["beta"]) == (2.0, 0.0, 1.0)
+    assert groups.state(0)[name].tolist() == pytest.approx([2.0, 1.0])
+    assert groups.step(0)[name].tolist() == pytest.approx([0.9 * 1.0 + 0.1 * 1.0, 0.9 * 0.0 + 0.1 * 1.0])   # applied step [1, 1]
+    for variants in (["trend"], ["fo_mean", "trend"], ["fo_mean", "line", "mom90", "trend"], ["fo_mean", "line", "zo_zeroed", "trend"]):
+        with pytest.raises(ValueError):
+            resolve("m7", variants)
+
+
 VARIANT_RUNS_NEW = {"m7 line_b": ("m7", "fo_mean,line_b"), "m7 line mom90": ("m7", "fo_mean,line,mom90"),
                     "m2 mom90": ("m2", "mom90"), "m7 line head_rows": ("m7", "fo_mean,line,head_rows"),
-                    "m0 zonly head_rows": ("m0", "zonly,head_rows"), "m7 line mom90 restart": ("m7", "fo_mean,line,mom90,restart")}
+                    "m0 zonly head_rows": ("m0", "zonly,head_rows"), "m7 line mom90 restart": ("m7", "fo_mean,line,mom90,restart"),
+                    "m7 line trend": ("m7", "fo_mean,line,trend")}
 
 
 @pytest.fixture(scope="module")
@@ -624,6 +650,10 @@ def test_new_variants_keep_the_runs_paired_and_do_what_they_say(runs, variant_ru
     restarted = rounds["m7 line mom90 restart"]
     assert all(row["search"]["beta"] == (0.9 if row["round"] and row["search"]["alpha"] > 0 else 0.0) for row in restarted)
     assert restarted[1]["search"]["loss"] == measured[1]["search"]["loss"]
+    # Trend: the first probes are along the first step, as without it; later ones along the average of the steps.
+    trended = rounds["m7 line trend"]
+    assert trended[1]["search"]["loss"] == measured[1]["search"]["loss"] and trended[2]["search"]["loss"] != measured[2]["search"]["loss"]
+    assert new_variant_runs["m7 line trend"][1]["final_parameter_sha256"] != variant_runs["m7 line"][1]["final_parameter_sha256"]
     # Momentum on the backbone-only method: the first two rounds are the plain method's, later ones are not.
     plain = read_jsonl(Path(runs["m2"][0].output) / "rounds.jsonl")
     assert [row["task_loss"] for row in rounds["m2 mom90"][:2]] == [row["task_loss"] for row in plain[:2]]
