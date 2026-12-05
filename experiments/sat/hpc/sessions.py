@@ -1624,8 +1624,40 @@ def hpc36(steps):
     return Session("hpc36", "RESISC45 的主要比较，读卫星提供的平均模型", tuple(runs), (), (), notes)
 
 
+# --- hpc37: two simulated days on every task, through the served model (2026-12-05) -----------------------------------
+
+
+def hpc37(steps):
+    """Whether our method's lead grows over a second day on every task. hpc32 found it on RESISC45 with the head rule
+    (three seeds): the baselines that learn from the strong satellites' data alone fall back on the second day while
+    the method still climbs. Our method, hybrid by node and the static version under HO-FL's rule with the search, the
+    backbone and the ideal, every run also evaluating the served average; RESISC45 with the head rule, EuroSAT and
+    HumAID; two simulated days, test split, five seeds. ``steps``: hpc2's and hpc4's (backbone, ideal), hpc26's (our
+    method), hpc28's and hpc32's (hybrid by node, static)."""
+    configs = ("all_avg", "per_node_all_avg", "static_all_avg", "backbone_avg", "ideal_avg")
+
+    def key(task, config):
+        return task, SERVED_OF[config] + ("+hr" if task == "t3" else "")
+
+    missing = [key(task, config) for task in ("t3", "t2", "t1") for config in configs if key(task, config) not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give hpc2's, hpc4's, hpc26's, hpc28's and hpc32's roots")
+    runs = []
+    for task in ("t3", "t2", "t1"):
+        rows = task == "t3"
+        for config in configs:
+            for seed in SEEDS:
+                runs.append(Run(run_label(task, config, head_rows=rows, seed=seed) + "-48h", task, config, seed=seed, hours=48.0, eval_split="test",
+                                head_rows=rows, server_lr=steps[key(task, config)]))
+    notes = ("测试集，两个仿真日（48 小时），种子 42 到 46；每次运行同时评估复本和卫星提供的平均模型（一个轨道周期）。",
+             "我们的方法、按节点混合、静态分界（都用 HO-FL 的规则加步长搜索）、只让强星训练、理想中心化；RESISC45（分类头平均）、EuroSAT、HumAID。"
+             "步长：hpc2、hpc4（只让强星训练、理想中心化）、hpc26（我们的方法）、hpc28 和 hpc32（按节点混合、静态分界），和一天的运行相同。",
+             "事先写下的预测（依据 hpc32 的 RESISC45 两天运行）：第二天我们的方法还在涨，只用强星数据做一阶更新的对照持平或下降，所以 48 小时的领先大于 24 小时的。")
+    return Session("hpc37", "两个仿真日：领先是否随时间变大（三个任务，五个种子）", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
-            "hpc35": hpc35, "hpc36": hpc36}
+            "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37}

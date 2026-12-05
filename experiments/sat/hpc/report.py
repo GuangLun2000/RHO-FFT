@@ -530,6 +530,11 @@ def main(argv=None):
     elif args.session == "hpc36":
         first, second, third = str(args.tuned_from).split("+")
         session = S.hpc36({**steps_from(first, S.hpc4()), **steps_from(second, S.hpc26()), **steps_from(third, S.hpc28())})
+    elif args.session == "hpc37":
+        first, second, third, fourth, fifth = str(args.tuned_from).split("+")
+        method, baselines = steps_from(third, S.hpc26()), steps_from(fourth, S.hpc28())
+        session = S.hpc37({**steps_from(first, S.hpc2()), **steps_from(second, S.hpc4()), **method, **baselines,
+                           **steps_from(fifth, S.hpc32({**method, **baselines}))})
     elif args.session == "hpc23":
         first, second = str(args.tuned_from).split("+")
         session = S.hpc23({**steps_from(first, S.hpc4()), **steps_from(second, S.hpc13())})

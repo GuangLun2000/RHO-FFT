@@ -66,7 +66,7 @@ def sessions(results):
     roots = {name: results / name for name in ("hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10",
                                                "hpc11", "hpc12", "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20",
                                                "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
-                                               "hpc32", "hpc33", "hpc34", "hpc35", "hpc36")}
+                                               "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37")}
     builders = {"hpc1": lambda: S.hpc1(), "hpc2": lambda: S.hpc2(), "hpc4": lambda: S.hpc4(),
                 "hpc3": lambda: S.hpc3(R.steps_from(roots["hpc2"], S.hpc2())),
                 "hpc5": lambda: S.hpc5({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4())}),
@@ -98,7 +98,11 @@ def sessions(results):
                                                                                   **R.steps_from(roots["hpc28"], S.hpc28())}))}),
                 "hpc35": lambda: S.hpc35(R.steps_from(roots["hpc26"], S.hpc26())),
                 "hpc36": lambda: S.hpc36({**R.steps_from(roots["hpc4"], S.hpc4()), **R.steps_from(roots["hpc26"], S.hpc26()),
-                                          **R.steps_from(roots["hpc28"], S.hpc28())})}
+                                          **R.steps_from(roots["hpc28"], S.hpc28())}),
+                "hpc37": lambda: S.hpc37({**R.steps_from(roots["hpc2"], S.hpc2()), **R.steps_from(roots["hpc4"], S.hpc4()),
+                                          **R.steps_from(roots["hpc26"], S.hpc26()), **R.steps_from(roots["hpc28"], S.hpc28()),
+                                          **R.steps_from(roots["hpc32"], S.hpc32({**R.steps_from(roots["hpc26"], S.hpc26()),
+                                                                                  **R.steps_from(roots["hpc28"], S.hpc28())}))})}
     for name, root in roots.items():
         if not (root / "runs").exists():
             continue
