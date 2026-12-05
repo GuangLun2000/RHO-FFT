@@ -65,6 +65,13 @@ def fake_steps53():
     return steps, top
 
 
+def fake_steps63():
+    """hpc63's inputs: hpc62's selections, RESISC45 at the top of its grid."""
+    built = S.hpc62()
+    top = {(tuning.task, tuning.config): max(step for step, _ in tuning.labels) for tuning in built.tunings}
+    return {key: (value if key[0] == "t3" else 30.0) for key, value in top.items()}, top
+
+
 def fake_steps58():
     """hpc58's inputs: hpc57's selections, HumAID at the top of its grid."""
     built = S.hpc57()
@@ -130,11 +137,11 @@ def fake_steps55():
                                      S.hpc49(), S.hpc50(*fake_steps50()), S.hpc51(*fake_steps51()),
                                      S.hpc52(), S.hpc53(*fake_steps53()), S.hpc54(), S.hpc55(*fake_steps55()),
                                      S.hpc56(fake_steps51()[0]), S.hpc57(), S.hpc58(*fake_steps58()),
-                                     S.SESSIONS["hpc59"](*fake_steps53()), S.SESSIONS["hpc60"](*fake_steps55()), S.hpc61()],
+                                     S.SESSIONS["hpc59"](*fake_steps53()), S.SESSIONS["hpc60"](*fake_steps55()), S.hpc61(), S.hpc62(), S.hpc63(*fake_steps63())],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
                               "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48", "hpc49", "hpc50", "hpc51",
-                              "hpc52", "hpc53", "hpc54", "hpc55", "hpc56", "hpc57", "hpc58", "hpc59", "hpc60", "hpc61"])
+                              "hpc52", "hpc53", "hpc54", "hpc55", "hpc56", "hpc57", "hpc58", "hpc59", "hpc60", "hpc61", "hpc62", "hpc63"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -193,6 +200,16 @@ def test_the_local_steps_are_a_switch_of_their_own():
     assert all(run.local_steps == 14 and "-e14-" in run.label for run in grids.runs + tests.runs)
     assert len(grids.runs) == 3 * len(S.STEPS_LONG) and len(tests.runs) == 3 * 5 + 1
     assert {run.config for run in tests.runs if not run.label.startswith("tune-")} == {"backbone_avg"}
+
+
+def test_the_ground_server_at_our_compute_is_its_own_configuration():
+    """Ten local steps for the ground server with three stations: grid and test runs carry them, nothing else changes."""
+    grids, tests = S.hpc62(), S.hpc63(*fake_steps63())
+    assert all(run.local_steps == 10 and run.gs3 and "-3gs-" in run.label and "-e10-" in run.label for run in grids.runs + tests.runs)
+    assert len(grids.runs) == 3 * len(S.STEPS_LONG) and len(tests.runs) == 3 * 5 + 1
+    assert {run.config for run in tests.runs if not run.label.startswith("tune-")} == {"ground_line_avg"}
+    assert all(SatConfig(**run.fields()).resolve().E == 10 for run in tests.runs)
+    assert {run.server_lr for run in tests.runs if run.task == "t3" and not run.label.startswith("tune-")} == {300.0}
 
 
 def test_the_report_names_every_part_of_a_group_key():

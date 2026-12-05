@@ -2472,10 +2472,70 @@ def hpc61():
     return Session("hpc61", "HumAID：地面服务器版 HO-FL 加强版，按全天平均选的步长", tuple(runs), (), (), notes)
 
 
+# --- hpc62 and hpc63: the ground server with three stations at our method's compute (2026-12-05, afternoon) --------------
+GROUND_MATCHED_STEPS = 10   # local steps per participation: 10 / 5 = 2 times the daily compute of the ground server
+
+
+def ground_matched_key(rows):
+    """The grid key of HO-FL on a ground server with three stations and our step search at GROUND_MATCHED_STEPS local steps."""
+    return "ground_line" + ("+hr" if rows else "") + f"+3gs+e{GROUND_MATCHED_STEPS}"
+
+
+def hpc62():
+    """Server-step grids for HO-FL on a ground server with three stations, our step search, at our method's compute.
+    cost_bench.py puts our method's daily compute at 1.9 times that of this configuration (its satellites take part
+    about half as often: they deliver only through the stations); with 10 local steps per participation instead of 5
+    it spends 2 times, at least as much as our method on every task. Whether compute closes the gap that in-orbit
+    exchange opens (hpc42, hpc50: +1.9 on RESISC45, +0.7 on EuroSAT, +0.3 on HumAID at the end of a day). Validation,
+    12 simulated hours, seed 42, steps 1 to 300; RESISC45 with the head rule, EuroSAT, HumAID. hpc63 tests."""
+    runs, tunings = [], []
+    for task in MATCHED_TASKS:
+        rows = task == "t3"
+        labels = []
+        for step in STEPS_LONG:
+            runs.append(Run(run_label(task, "ground_line", head_rows=rows, server_lr=step, prefix="tune-", gs3=True, local_steps=GROUND_MATCHED_STEPS),
+                            task, "ground_line", hours=TUNE_HOURS, server_lr=step, head_rows=rows, gs3=True, local_steps=GROUND_MATCHED_STEPS))
+            labels.append((step, runs[-1].label))
+        tunings.append(Tuning(task, ground_matched_key(rows), tuple(labels)))
+    notes = (f"地面服务器版 HO-FL，3 个地面站，加我们的步长搜索，但每次参与做 {GROUND_MATCHED_STEPS} 个本地步（原来 5 个）：一天的计算是原来的 "
+             f"{GROUND_MATCHED_STEPS / 5:g} 倍，不少于我们的方法（实测我们是它的 1.9 倍，cost_bench.py）。参与的卫星和次数不变。",
+             "选服务器步长：验证集，12 个仿真小时，种子 42，步长 1 到 300；RESISC45（分类头平均）、EuroSAT、HumAID。hpc63 用选出的步长测试。")
+    return Session("hpc62", "地面服务器（3 个地面站），计算加到和我们的方法一样多：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc63(steps62, top62):
+    """The test runs of hpc62's grids: HO-FL on a ground server with three stations and our step search at 10 local
+    steps, test split, 24 simulated hours, seeds 42 to 46, served average too, at the steps hpc62 selected
+    (``steps62``: ``{(task, ground_matched_key): step}``; ``top62``: the largest step each grid tried), paired with our
+    method and with the same configuration at 5 steps (hpc42, hpc50). Where a selected step is the largest tried, one
+    more grid run a step above it."""
+    keys = [(task, ground_matched_key(task == "t3")) for task in MATCHED_TASKS]
+    missing = sorted(key for key in keys if key not in steps62)
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give the root of hpc62")
+    runs, tunings, edge = [], [], []
+    for task, key in keys:
+        rows = task == "t3"
+        for seed in SEEDS:
+            runs.append(Run(run_label(task, "ground_line_avg", head_rows=rows, seed=seed, gs3=True, local_steps=GROUND_MATCHED_STEPS), task,
+                            "ground_line_avg", seed=seed, eval_split="test", head_rows=rows, gs3=True, server_lr=steps62[task, key],
+                            local_steps=GROUND_MATCHED_STEPS))
+        if steps62[task, key] == top62[task, key]:
+            step = NEXT_STEP[top62[task, key]]
+            runs.append(Run(run_label(task, "ground_line", head_rows=rows, server_lr=step, prefix="tune-", gs3=True, local_steps=GROUND_MATCHED_STEPS),
+                            task, "ground_line", hours=TUNE_HOURS, server_lr=step, head_rows=rows, gs3=True, local_steps=GROUND_MATCHED_STEPS))
+            tunings.append(Tuning(task, key, ((step, runs[-1].label),)))
+            edge.append(f"{task} {key}: {top62[task, key]:g} -> {step:g}")
+    notes = (f"地面服务器版 HO-FL，3 个地面站，加我们的步长搜索，每次参与 {GROUND_MATCHED_STEPS} 个本地步，测试集，24 个仿真小时，种子 42 到 46，"
+             "用 hpc62 选出的步长，同时评估一个轨道周期的平均模型；和我们的方法、5 个本地步的同一配置（hpc42、hpc50）按种子配对。",
+             "选出的步长是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
+    return Session("hpc63", "地面服务器（3 个地面站），计算加到和我们的方法一样多：测试", tuple(runs), tuple(tunings), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
             "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58,
-            "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61}
+            "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63}
