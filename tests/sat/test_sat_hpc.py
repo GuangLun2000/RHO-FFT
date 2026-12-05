@@ -40,8 +40,8 @@ def fake_steps5():
 
 
 @pytest.mark.parametrize("session", [S.hpc1(), S.hpc2(), S.hpc3(fake_steps()), S.hpc4(), S.hpc5(fake_steps5()), S.e3(3.0), S.hpc6(fake_steps()),
-                                     S.hpc7()],
-                         ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7"])
+                                     S.hpc7(), S.hpc8(fake_steps5())],
+                         ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))

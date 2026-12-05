@@ -545,4 +545,43 @@ def hpc7():
     return Session("hpc7", "动量加重启（由推理芯片卫星判断）；三个任务上对步长的敏感程度", tuple(runs), tuple(tunings), (), notes)
 
 
-SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7}
+# --- hpc8: RESISC45, the main comparison to five seeds and the backbone satellites made scarcer (2026-12-05) --------------
+SCARCE_T3 = ("ideal", "backbone", "backbone_mom90", "revised", "revised_nosearch", "revised_fixed90", "per_node")
+
+
+def hpc8(steps):
+    """RESISC45, one simulated day, test split, each configuration at the step hpc4 selected (``steps``): the main
+    configurations of hpc5 with and without the head rule on seeds 45 and 46 (hpc5 has 42 to 44, so the main table
+    has five seeds as on the other tasks), and the backbone satellites made scarcer (invitation probability 0.25, 0.1,
+    0.05; three seeds), where the data of the other satellites should matter most."""
+    needed = [("t3", config + rows) for config in MAIN_T3 for rows in ("", "+hr")] + [("t3", config) for config in SCARCE_T3]
+    missing = [key for key in needed if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc4 and read its report first")
+    runs, contrasts, labels = [], [], {}
+
+    def day(config, seed, head_rows=False, pi_b=None):
+        label = run_label("t3", config, head_rows=head_rows, pi_b=pi_b, seed=seed)
+        runs.append(Run(label, "t3", config, seed=seed, server_lr=steps["t3", config + ("+hr" if head_rows else "")], eval_split="test",
+                        head_rows=head_rows, pi_b=pi_b))
+        return label
+
+    for config in MAIN_T3:
+        for rows in (False, True):
+            for seed in SEEDS[3:]:
+                day(config, seed, head_rows=rows)
+    for pi_b in SCARCE:
+        for config in SCARCE_T3:
+            for seed in SEEDS[:3]:
+                labels[config, pi_b, seed] = day(config, seed, pi_b=pi_b)
+    for pi_b in SCARCE:
+        for ours in ("revised", "revised_nosearch", "revised_fixed90", "per_node"):
+            for other in ("backbone", "backbone_mom90"):
+                contrasts.append(Contrast(f"RESISC45，强星受邀概率 {pi_b:g}：{CONFIGS[ours][2]} 对 {CONFIGS[other][2]}",
+                                          tuple((seed, labels[ours, pi_b, seed], labels[other, pi_b, seed]) for seed in SEEDS[:3])))
+    notes = ("RESISC45，24 个仿真小时，测试集；各配置用 hpc4 选出的服务器步长。",
+             "主表的种子 45、46（种子 42 到 44 在 hpc5）；强星受邀概率从 0.5 降到 0.25、0.1、0.05 时的三个种子。")
+    return Session("hpc8", "RESISC45：主表补到五个种子；强星变少", tuple(runs), (), (), notes, (), tuple(contrasts))
+
+
+SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8}
