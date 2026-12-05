@@ -20,13 +20,18 @@ def run_of(label):
     return hits[0] if hits else None
 
 
-def reading(label, served, at=None):
+def reading(label, served, at=None, day=False):
+    """The accuracy at the end of the run (or at hour ``at``); with ``day``, the mean over every evaluation after the
+    start (the model is in use all day)."""
     run = run_of(label)
     if run is None:
         return None
     rows = T.curve(run)
     if not rows:
         return None
+    if day:
+        key = "averaged_accuracy" if served else "accuracy"
+        return 100 * statistics.mean(r[key] for r in rows[1:]) if all(key in r for r in rows[1:]) and len(rows) > 1 else None
     row = rows[-1] if at is None else next((r for r in rows if abs(r["sim_hours"] - at) < 1e-6), None)
     if row is None:
         return None
@@ -35,8 +40,8 @@ def reading(label, served, at=None):
     return 100 * row["accuracy"]
 
 
-def values(pattern, seeds, served, at=None):
-    return {s: v for s in seeds for v in [reading(pattern.format(s=s), served, at)] if v is not None}
+def values(pattern, seeds, served, at=None, day=False):
+    return {s: v for s in seeds for v in [reading(pattern.format(s=s), served, at, day)] if v is not None}
 
 
 def where(pattern, seeds):
@@ -58,17 +63,17 @@ def contrast_cell(ours, theirs):
     return f"**{text}**" if verdict == "成立" else text
 
 
-def table(title, rows, ours_label, ours, seeds, served, note=""):
-    """rows: (name, pattern); ours: the pattern of the run every row is compared with."""
-    print(f"\n#### {title}\n")
+def table(title, rows, ours_label, ours, seeds, served, note="", day=False):
+    """rows: (name, pattern); ours: the pattern of the run every row is compared with; ``day``: the all-day mean."""
+    print(f"\n#### {title}{'，全天平均' if day else ''}\n")
     if note:
         print(note + "\n")
-    mine = values(ours, seeds, served)
+    mine = values(ours, seeds, served, day=day)
     print(f"| 配置 | 准确率（均值 ± 标准差，种子数） | {ours_label}领先（各种子范围，判断） | 会话 |")
     print("| --- | --- | --- | --- |")
     print(f"| {ours_label} | {fmt(mine)} | — | {'、'.join(where(ours, seeds))} |")
     for name, pattern in rows:
-        theirs = values(pattern, seeds, served)
+        theirs = values(pattern, seeds, served, day=day)
         print(f"| {name} | {fmt(theirs)} | {contrast_cell(mine, theirs) if theirs else '—'} | {'、'.join(where(pattern, seeds)) or '未运行'} |")
 
 
@@ -76,10 +81,11 @@ def section_a():
     print("\n## A hpc49、hpc50：还缺的对照、每步 8 个零阶方向")
     table("A1 RESISC45（分类头平均）上实现说明里的完整方法（复本，种子 42 到 51）",
           [("实现说明里的完整方法（零阶沿随机方向）", "t3-full-hr-s{s}")], "我们的方法", "t3-all_avg-hr-s{s}", S10, False)
-    for task, name in (("t2", "EuroSAT"), ("t1", "HumAID")):
-        table(f"A2 {name}：HO-FL 加我们的步长搜索和平均模型（平均模型，种子 42 到 46）",
-              [("HO-FL 加强版，1 个地面站", f"{task}-ground_line_avg-s{{s}}"), ("HO-FL 加强版，3 个地面站", f"{task}-ground_line_avg-3gs-s{{s}}")],
-              "我们的方法", f"{task}-all_avg-s{{s}}", S42, True)
+    for task, name, rows in (("t3", "RESISC45（分类头平均）", "-hr"), ("t2", "EuroSAT", ""), ("t1", "HumAID", "")):
+        for day in (False, True):
+            table(f"A2 {name}：HO-FL 加我们的步长搜索和平均模型（平均模型，种子 42 到 46）",
+                  [("HO-FL 加强版，1 个地面站", f"{task}-ground_line_avg{rows}-s{{s}}"), ("HO-FL 加强版，3 个地面站", f"{task}-ground_line_avg-3gs{rows}-s{{s}}")],
+                  "我们的方法", f"{task}-all_avg{rows}-s{{s}}", S42, True, day=day)
     for task, rows, name in (("t3", "-hr", "RESISC45（分类头平均）"), ("t2", "", "EuroSAT")):
         table(f"A3 {name}：零阶方向从每步 2 个加到 8 个（复本，种子 42 到 46）",
               [("HDO 式按节点混合，2 个方向", f"{task}-per_node_brief{rows}-s{{s}}"), ("HDO 式按节点混合，8 个方向", f"{task}-per_node_brief{rows}-q8-s{{s}}"),

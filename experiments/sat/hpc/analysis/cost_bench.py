@@ -199,7 +199,7 @@ def to_match(result):
             continue
         lines = []
         for config, row in rows.items():
-            if config in ("all_avg", "ideal_avg"):
+            if config in ("all_avg", "ideal_avg") or config.startswith("all_"):   # our own cheaper forms are not baselines
                 continue
             theirs, n = speed.mean_curve(*label_pattern(pattern, task, config))
             if theirs is None:
