@@ -63,6 +63,12 @@ CONFIGS = {
     "revised_all": ("m7", "line", "修订后的方法，但一阶部分照 HO-FL 的规则除以全部参与者（只加步长搜索）"),
     "ground_line": ("m1", "line", "地面服务器版 HO-FL，加步长搜索（1 个地面站）"),
     "all_hless2": ("m7", "line,hless2", "修订后的方法，一阶部分除以全部参与者，GPU 卫星显存少两档"),
+    # 2026-12-05 (hpc28): the hybrid-by-node and static baselines under the same two rules, so that whichever rule the
+    # method keeps, the baselines that share its aggregation get it too.
+    "per_node_shrink": ("m5", "fo_shrink,line", "按节点混合，一阶平均按测出的噪声收缩，加步长搜索"),
+    "per_node_all": ("m5", "line", "按节点混合，一阶部分除以全部参与者，加步长搜索"),
+    "static_shrink": ("m6", "fo_shrink,line", "静态分界，一阶平均按测出的噪声收缩，加步长搜索"),
+    "static_all": ("m6", "line", "静态分界，一阶部分除以全部参与者，加步长搜索"),
 }
 GROUND_THREE = ["cambridge", "punta_arenas", "hartebeesthoek"]   # the three stations of config.GROUND_STATIONS
 
@@ -1205,7 +1211,44 @@ def hpc27(steps):
     return Session("hpc27", "HO-FL 的一阶规则加步长搜索：测试集", tuple(runs), (), (), notes)
 
 
+# --- hpc28: the baselines that share the method's aggregation, under the two new rules (2026-12-05) ------------------------
+
+
+def hpc28():
+    """The server step of the hybrid-by-node and the static baselines under the shrunk mean and under HO-FL's rule (both
+    with the step search), wherever their mean-over-the-senders versions have test runs: hybrid by node on RESISC45
+    with and without the head rule, on EuroSAT, and with scarce backbone satellites on both (re-selected there, as
+    hpc13 and hpc19 did); the static version on RESISC45 with and without the head rule. Seed 42, validation, 12
+    simulated hours, steps 1 to 100. Whichever rule the method keeps, its paired baselines then get the same rule."""
+    runs, tunings = [], []
+
+    def grid(task, config, head_rows=False, pi_b=None):
+        labels = []
+        for step in STEPS_WIDE:
+            runs.append(Run(run_label(task, config, head_rows=head_rows, pi_b=pi_b, server_lr=step, prefix="tune-"), task, config,
+                            hours=TUNE_HOURS, server_lr=step, head_rows=head_rows, pi_b=pi_b))
+            labels.append((step, runs[-1].label))
+        key = config + ("+hr" if head_rows else "") + (f"+pib{pi_b:g}" if pi_b is not None else "")
+        tunings.append(Tuning(task, key, tuple(labels)))
+
+    for config in ("per_node_shrink", "per_node_all"):
+        grid("t3", config)
+        grid("t3", config, head_rows=True)
+        grid("t2", config)
+        for task in ("t3", "t2"):
+            for pi_b in SCARCE_TUNED:
+                grid(task, config, pi_b=pi_b)
+    for config in ("static_shrink", "static_all"):
+        grid("t3", config)
+        grid("t3", config, head_rows=True)
+    notes = ("按节点混合和静态分界这两个对照和我们的方法共用聚合规则；方法的一阶规则如果从“按发来者平均”换成“按噪声收缩”或“HO-FL 的规则”，"
+             "它们也要换，才算公平。这里给两种规则各选一次步长：按节点混合在 RESISC45（分类头平均与否）、EuroSAT，以及两个任务上强星受邀 0.1、0.05"
+             "（和 hpc13、hpc19 一样为稀缺设置重选）；静态分界在 RESISC45（分类头平均与否）。",
+             "都是 12 个仿真小时、验证集、种子 42，步长 1 到 100。")
+    return Session("hpc28", "两种新一阶规则下的按节点混合和静态分界：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
-            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27}
+            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28}
