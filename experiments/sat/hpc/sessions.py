@@ -2532,10 +2532,68 @@ def hpc63(steps62, top62):
     return Session("hpc63", "地面服务器（3 个地面站），计算加到和我们的方法一样多：测试", tuple(runs), tuple(tunings), (), notes)
 
 
+# --- hpc64 and hpc65: our method at other numbers of local steps (2026-12-05, afternoon) --------------------------------
+LOCAL_STEP_LADDER = (2, 3, 10)   # with 5 (the main comparison): 0.4, 0.6, 1 and 2 times our method's daily compute
+
+
+def ladder_key(rows, local_steps):
+    """The grid key of our method at ``local_steps`` local steps per participation."""
+    return "revised_all" + ("+hr" if rows else "") + f"+e{local_steps}"
+
+
+def hpc64():
+    """Server-step grids for our method at 2, 3 and 10 local steps per participation instead of 5: the daily compute
+    of every class scales with the local steps, so 2 puts our method at the compute of the strong satellites alone,
+    3 at that of the ground server with three stations, 10 at twice its own (cost_bench.py). Our method's accuracy
+    against its compute, beside the baselines at theirs and at ours (hpc58, hpc63). Validation, 12 simulated hours,
+    seed 42, steps 1 to 300; RESISC45 with the head rule, EuroSAT, HumAID. hpc65 tests."""
+    runs, tunings = [], []
+    for local_steps in LOCAL_STEP_LADDER:
+        for task in MATCHED_TASKS:
+            rows = task == "t3"
+            labels = []
+            for step in STEPS_LONG:
+                runs.append(Run(run_label(task, "revised_all", head_rows=rows, server_lr=step, prefix="tune-", local_steps=local_steps), task,
+                                "revised_all", hours=TUNE_HOURS, server_lr=step, head_rows=rows, local_steps=local_steps))
+                labels.append((step, runs[-1].label))
+            tunings.append(Tuning(task, ladder_key(rows, local_steps), tuple(labels)))
+    notes = ("我们的方法，每次参与做 2、3、10 个本地步（主实验是 5 个）：每类卫星一天的计算都按本地步数变，2 步时和只让强星训练一样多，"
+             "3 步时和 3 个地面站的地面服务器版差不多，10 步时是原来的 2 倍（cost_bench.py）。看我们的方法的准确率怎样随计算变。",
+             "选服务器步长：验证集，12 个仿真小时，种子 42，步长 1 到 300；RESISC45（分类头平均）、EuroSAT、HumAID。hpc65 用选出的步长测试。")
+    return Session("hpc64", "我们的方法在不同本地步数下：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc65(steps64, top64):
+    """The test runs of hpc64's grids: our method at 2, 3 and 10 local steps, test split, 24 simulated hours, seeds 42
+    to 46, served average too, at the steps hpc64 selected (``steps64``: ``{(task, ladder_key): step}``; ``top64``: the
+    largest step each grid tried), paired with the main comparison. Where a selected step is the largest tried, one
+    more grid run a step above it."""
+    keys = [(task, ladder_key(task == "t3", local_steps), local_steps) for local_steps in LOCAL_STEP_LADDER for task in MATCHED_TASKS]
+    missing = sorted((task, key) for task, key, _ in keys if (task, key) not in steps64)
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: give the root of hpc64")
+    runs, tunings, edge = [], [], []
+    for task, key, local_steps in keys:
+        rows = task == "t3"
+        for seed in SEEDS:
+            runs.append(Run(run_label(task, "all_avg", head_rows=rows, seed=seed, local_steps=local_steps), task, "all_avg", seed=seed,
+                            eval_split="test", head_rows=rows, server_lr=steps64[task, key], local_steps=local_steps))
+        if steps64[task, key] == top64[task, key]:
+            step = NEXT_STEP[top64[task, key]]
+            runs.append(Run(run_label(task, "revised_all", head_rows=rows, server_lr=step, prefix="tune-", local_steps=local_steps), task,
+                            "revised_all", hours=TUNE_HOURS, server_lr=step, head_rows=rows, local_steps=local_steps))
+            tunings.append(Tuning(task, key, ((step, runs[-1].label),)))
+            edge.append(f"{task} {key}: {top64[task, key]:g} -> {step:g}")
+    notes = ("我们的方法，每次参与 2、3、10 个本地步，测试集，24 个仿真小时，种子 42 到 46，用 hpc64 选出的步长，同时评估一个轨道周期的平均模型；"
+             "和主实验（5 个本地步）按种子配对。",
+             "选出的步长是试过的最大一档的配置，再往上试一档（验证集，12 个仿真小时，种子 42）：" + ("；".join(edge) if edge else "没有") + "。")
+    return Session("hpc65", "我们的方法在不同本地步数下：测试", tuple(runs), tuple(tunings), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
             "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58,
-            "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63}
+            "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63, "hpc64": hpc64, "hpc65": hpc65}
