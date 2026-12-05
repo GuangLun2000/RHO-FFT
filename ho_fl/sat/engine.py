@@ -28,6 +28,7 @@ of a round (with its parts in ``wall_parts_s``) and of an evaluation, and their 
 summary. They are what the GPU budget of the experiments is planned from. All of them are differences of a
 monotonic clock, so an adjustment of the system time cannot make one negative.
 """
+import copy
 import math
 import time
 from collections import Counter
@@ -50,6 +51,7 @@ from .methods import resolve
 from .network import deliver, fault_views, timeline
 from .policy import SKIP_REASONS, decide
 from .protect import corrupt, draw_round, envelope, parse_faults
+from .roles import Roles
 from .scenario import ensure_trace
 
 REPO = Path(__file__).resolve().parents[2]
@@ -176,8 +178,13 @@ def run(cfg):
         trace = ensure_trace(cfg.trace_dir, cfg.scenario, hours=cfg.trace_hours, slot_s=cfg.slot_s)
         if trace.meta["scenario"] != cfg.scenario or trace.slot_s != cfg.slot_s or trace.slots < cfg.rounds * cfg.slots_per_round:
             raise ValueError(f"The trace at {cfg.trace_dir} does not fit this run (scenario, slot length or duration)")
+        if cfg.class_pattern:   # another mix of hardware: the classes are this run's, the trace (shared) keeps its own
+            trace = copy.copy(trace)
+            trace.roles = Roles(trace.roles.planes, trace.roles.per_plane, cfg.class_pattern)
         roles = trace.roles
         b = SatBackend(cfg)
+        if cfg.class_pattern:   # the partition records the default classes; the reports carry the run's
+            b.kinds = [roles.kind(sid) for sid in range(roles.count)]
         batteries = Batteries(roles, cfg.solar_scale)
         initial = {name: param.detach().clone() for name, param in b.params.items()}
         groups = Groups(initial, roles.planes)
@@ -421,7 +428,7 @@ def run(cfg):
             "train_loss_last_rounds": float(np.mean(total_loss[-max(1, len(total_loss) // 10):])) if total_loss else None,
             "participations": {kind: participations.get(kind, 0) for kind in CLASSES},
             "energy_wh_per_satellite_day": {name: {kind: float(sum(values[sid] for sid in roles.members(kind))) / 3600 / members[kind] / days
-                                                    for kind in CLASSES} for name, values in energy_total.items()},
+                                                    if members[kind] else None for kind in CLASSES} for name, values in energy_total.items()},
             "bytes_per_day": {link: bytes_total.get(link, 0) / days for link in ("rf", "laser", "ground")},
             "trace_sha256": trace.sha256, "partition_sha256": b.manifest["partition_sha256"], "manifest_sha256": b.manifest_id,
             "data_sha256": b.data_sha256, "git": config["git"], "gpu": config["gpu"],

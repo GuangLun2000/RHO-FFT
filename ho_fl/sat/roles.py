@@ -3,14 +3,26 @@
 
 A satellite is numbered ``sid = plane * S + slot``. In every plane slot 0 is the backbone satellite (B) and the
 aggregation root, the other even slots are hybrid satellites (H) and the odd slots are forward-only satellites (Z).
+A ``pattern`` (one letter per slot, ``SatConfig.class_pattern``) replaces that rule in every plane: an exploration of
+the mix of hardware, with slot 0 still the backbone satellite.
 """
 from .config import CLASSES
 
 
+def check_pattern(pattern, per_plane):
+    """Raise ``ValueError`` unless ``pattern`` gives every slot of a plane a class, the backbone satellite in slot 0
+    and only there."""
+    if len(pattern) != per_plane or pattern[0] != "B" or any(kind not in ("H", "Z") for kind in pattern[1:]):
+        raise ValueError(f"A class pattern has one letter per slot ({per_plane}): B in slot 0, H or Z in the others; got {pattern!r}")
+
+
 class Roles:
-    def __init__(self, planes, per_plane):
+    def __init__(self, planes, per_plane, pattern=None):
         self.planes, self.per_plane = planes, per_plane
         self.count = planes * per_plane
+        if pattern:
+            check_pattern(pattern, per_plane)
+        self.pattern = pattern or None
 
     def sid(self, plane, slot):
         return plane * self.per_plane + slot
@@ -24,6 +36,8 @@ class Roles:
     def kind(self, sid):
         """``"B"``, ``"H"`` or ``"Z"``."""
         slot = self.slot(sid)
+        if self.pattern:
+            return self.pattern[slot]
         return "B" if slot == 0 else ("H" if slot % 2 == 0 else "Z")
 
     def tier(self, sid):

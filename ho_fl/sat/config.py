@@ -181,6 +181,8 @@ class SatConfig:
     server_warmup_h: float = 0.0      # the server step grows linearly over the first this many simulated hours, from
                                       # 1/n of server_lr in the first round to all of it (n: the rounds in them); 0 keeps it
     solar_scale: float = 1.0          # the solar input of every satellite multiplied by this (smaller or degraded arrays)
+    class_pattern: str = ""           # the class of every slot of a plane, e.g. "BZZHZZZHZZ" (roles.Roles); empty keeps
+                                      # the default: B in slot 0, H in the other even slots, Z in the odd ones
     eval_every: int = 6               # rounds between evaluations: one simulated hour
     faults: str = ""                  # fault of E3, e.g. "root:3", "laser:0.3", "flood:0.1", "bitflip:0.01" (ho_fl.sat.protect)
     protect: bool = True
@@ -282,6 +284,11 @@ class SatConfig:
             raise ValueError("server_warmup_h is a number of simulated hours (0 keeps the server step constant)")
         if not self.solar_scale > 0:
             raise ValueError("solar_scale multiplies the solar input of every satellite (> 0; 1 keeps config.CLASS_SPECS)")
+        if self.class_pattern:
+            from .roles import check_pattern
+            check_pattern(self.class_pattern, SCENARIOS[self.scenario]["per_plane"])
+            if self.data_variant != "base":
+                raise ValueError("The zonly partition deals its held-out data by the default classes; a class pattern keeps the base partition")
         if self.lr == 0:
             self.lr = self.spec.lr
         if self.t_fwd == 0:

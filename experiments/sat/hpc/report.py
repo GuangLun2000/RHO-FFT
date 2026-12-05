@@ -368,7 +368,7 @@ def rule_words(rule):
              "ramp": "受邀概率随时间线性变化（幅度 {}）", "sp": "提供的模型在 {} 个轨道周期上平均",
              "q": "每个本地步沿 {} 个随机方向做零阶估计", "e": "每次参与 {} 个本地步（原来 5 个）",
              "wu": "服务器步长在头 {} 个仿真小时里线性升到设定值", "chip": "GPU 卫星和推理芯片卫星的算力 ×{}",
-             "rf": "星间无线电天线增益每端 {} dBi", "solar": "太阳能输入 ×{}"}
+             "rf": "星间无线电天线增益每端 {} dBi", "solar": "太阳能输入 ×{}", "gpu": "每个轨道面除强星外 {} 颗 GPU 卫星"}
     if rule == "warm":
         return "提供的平均模型从头几轮的简单平均开始"
     return words[prefix].format(number) if prefix in words and number else rule

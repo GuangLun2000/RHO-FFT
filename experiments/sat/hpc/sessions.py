@@ -104,6 +104,10 @@ STUDY_1204 = (("t2-m2", "t2-backbone"), ("t2-m7-line", "t2-revised"), ("t2-m7-li
               ("t2z-m2", "t2z-backbone"), ("t2z-m7-line", "t2z-revised"), ("t2z-m7-line-zo_zeroed", "t2z-revised_nosearch"),
               ("t2z-m0", "t2z-ideal"), ("t2-m4-zo_zeroed", "t2-zo_flood_nozo"))
 
+# The class of every slot of a plane for a number of GPU satellites besides the root (SatConfig.class_pattern): the
+# GPU satellites spread over the plane so that their mean distance to the root stays near the default's (3 hops).
+CLASS_PATTERNS = {0: "BZZZZZZZZZ", 2: "BZZHZZZHZZ", 4: "BZHZHZHZHZ", 7: "BHHZHHHZHH", 9: "BHHHHHHHHH"}
+
 SCENARIO_WORDS = {"s3": "24 个轨道面 × 每面 10 颗 = 240 颗，其他和 s1 相同", "s4": "6 个轨道面 × 每面 10 颗 = 60 颗，其他和 s1 相同"}
 SCENARIO_SIZE = {"s3": 2.0, "s4": 0.5}   # how many times s1's participants a round has
 
@@ -145,6 +149,7 @@ class Run:
     chip_speed: float = None      # the GPU and inference-chip satellites compute this many times faster; None keeps config.CLASS_SPECS
     rf_gain: float = None         # antenna gain of the radios between satellites, dBi at each end; None keeps SatConfig's 20
     solar: float = None           # the solar input of every satellite multiplied by this; None keeps config.CLASS_SPECS
+    gpus: int = None              # GPU satellites in a plane besides its root (CLASS_PATTERNS), the rest inference-chip ones; None keeps 4
 
     @property
     def method(self):
@@ -181,6 +186,8 @@ class Run:
             values["rf_gain_dbi"] = self.rf_gain
         if self.solar is not None:
             values["solar_scale"] = self.solar
+        if self.gpus is not None:
+            values["class_pattern"] = CLASS_PATTERNS[self.gpus]
         if self.chip_speed is not None:
             values["slowdown"] = {kind: slow / (1.0 if kind == "B" else self.chip_speed) for kind, slow in DEFAULT_SLOWDOWN.items()}
         if self.q is not None:
@@ -227,6 +234,8 @@ class Run:
             extra.insert(0, f"星间无线电天线增益每端 {self.rf_gain:g} dBi（原来 20）")
         if self.solar is not None:
             extra.insert(0, f"太阳能输入是原来的 {self.solar:g} 倍")
+        if self.gpus is not None:
+            extra.insert(0, f"每个轨道面除强星外有 {self.gpus} 颗 GPU 卫星、{9 - self.gpus} 颗推理芯片卫星（原来 4 颗和 5 颗）")
         return f"{data} · {config_text(self.config, self.gs3)} · " + "，".join(extra)
 
     def resources(self):
@@ -262,7 +271,8 @@ class Run:
                   + (f"+wu{self.warmup_h:g}" if self.warmup_h is not None else "")
                   + (f"+chip{self.chip_speed:g}" if self.chip_speed is not None else "")
                   + (f"+rf{self.rf_gain:g}" if self.rf_gain is not None else "")
-                  + (f"+solar{self.solar:g}" if self.solar is not None else ""))
+                  + (f"+solar{self.solar:g}" if self.solar is not None else "")
+                  + (f"+gpu{self.gpus}" if self.gpus is not None else ""))
         return (self.task, config, self.zonly, self.head_rows, self.pi_b, self.server_lr, self.hours, self.eval_split)
 
 
@@ -317,7 +327,7 @@ def tag(task, zonly=False):
 
 
 def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, seed=None, pi_b=None, prefix="", gs3=False, q=None, size=None,
-              local_steps=None, warmup_h=None, chip=None, rf=None, solar=None):
+              local_steps=None, warmup_h=None, chip=None, rf=None, solar=None, gpus=None):
     parts = [prefix + tag(task, zonly), config + ("-3gs" if gs3 else "")]
     if head_rows:
         parts.append("hr")
@@ -335,6 +345,8 @@ def run_label(task, config, *, zonly=False, head_rows=False, server_lr=None, see
         parts.append(f"rf{rf:g}")
     if solar is not None:   # solar input scaled
         parts.append(f"solar{solar:g}")
+    if gpus is not None:   # GPU satellites per plane besides the root
+        parts.append(f"gpu{gpus}")
     if pi_b is not None:
         parts.append(f"pib{pi_b:g}")
     if server_lr is not None:
@@ -2911,6 +2923,34 @@ def hpc74(steps):
              "测试集，24 个仿真小时，种子 42 到 46，和主实验按种子配对。强星的电量不计、理想中心化不受影响。")
     return Session("hpc74", "太阳能减半", tuple(runs), (), (), notes)
 
+# --- hpc75: the mix of hardware (2026-12-05, evening, exploratory) ----------------------------------------------------
+GPU_COUNTS = (0, 2, 7, 9)   # GPU satellites per plane besides the root (4 by default, the main comparison)
+
+
+def hpc75(steps):
+    """The mix of hardware (exploratory, a question of constellation design): how many of a plane's nine satellites
+    besides its root carry a GPU, the others an inference chip; 0, 2, 7 and 9 instead of 4 (CLASS_PATTERNS). Trace and
+    partition stay those of the main comparison (every satellite holds the same amount of data whatever its class), so
+    the runs pair with it by seed; the strong satellites alone and the ideal do not depend on the mix. Our method,
+    hybrid by node and the static version under HO-FL's rule with the search and the served average, at the steps of
+    the main comparison (``steps`` as for hpc72; no re-selection); RESISC45 with the head rule, EuroSAT, HumAID; test,
+    a day, seeds 42 to 46. With nine GPU satellites nobody probes the step: our method applies the first-order mean
+    at the server step without the extension, and the GPU satellites train the head."""
+    keys = [(task, model_key(tuned, task == "t3")) for task in CHIP_TASKS for tuned, _ in CHIP_CONFIGS]
+    missing = sorted(key for key in keys if key not in steps)
+    if missing:
+        raise KeyError(f"no server step for {missing}: give the main comparison's steps")
+    runs = [Run(run_label(task, config, head_rows=task == "t3", seed=seed, gpus=gpus), task, config, seed=seed, eval_split="test",
+                head_rows=task == "t3", server_lr=steps[task, model_key(tuned, task == "t3")], gpus=gpus)
+            for task in CHIP_TASKS for tuned, config in CHIP_CONFIGS for gpus in GPU_COUNTS for seed in SEEDS]
+    notes = ("探索，星座设计的问题：每个轨道面除了根上的强星，另外 9 颗里有几颗带 GPU、其余带推理芯片。主实验是 4 颗 GPU 卫星、5 颗推理芯片卫星，"
+             "这里换成 0、2、7、9 颗 GPU 卫星（GPU 卫星在面内分散，到根的平均跳数和原来差不多）。轨道、数据划分都和主实验一样"
+             "（不管哪类卫星，每颗持有的数据一样多），所以和主实验按种子配对；只让强星训练和理想中心化不受影响，不用重跑。",
+             "我们的方法、按节点混合、静态版（HO-FL 的一阶规则、步长搜索、平均模型），用主实验选出的步长（不重选）；RESISC45（分类头平均）、EuroSAT、HumAID；"
+             "测试集，24 个仿真小时，种子 42 到 46。9 颗都是 GPU 卫星时没有推理芯片卫星测步长，我们的方法就按设定的服务器步长走一阶平均，不延伸；分类头由 GPU 卫星训练。")
+    return Session("hpc75", "每个轨道面里 GPU 卫星和推理芯片卫星的比例", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
@@ -2918,4 +2958,4 @@ SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
             "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56, "hpc57": hpc57, "hpc58": hpc58,
             "hpc59": lambda steps52, top52: hpc53(steps52, top52, FRESH_SEEDS, "hpc59"), "hpc60": lambda steps54, top54: hpc55(steps54, top54, FRESH_SEEDS, "hpc60"), "hpc61": hpc61, "hpc62": hpc62, "hpc63": hpc63, "hpc64": hpc64, "hpc65": hpc65, "hpc66": hpc66, "hpc67": hpc67,
-            "hpc68": hpc68, "hpc69": hpc69, "hpc70": hpc70, "hpc71": hpc71, "hpc72": hpc72, "hpc73": hpc73, "hpc74": hpc74}
+            "hpc68": hpc68, "hpc69": hpc69, "hpc70": hpc70, "hpc71": hpc71, "hpc72": hpc72, "hpc73": hpc73, "hpc74": hpc74, "hpc75": hpc75}

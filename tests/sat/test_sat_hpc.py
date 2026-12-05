@@ -157,12 +157,12 @@ def fake_steps55():
                                      S.hpc56(fake_steps51()[0]), S.hpc57(), S.hpc58(*fake_steps58()),
                                      S.SESSIONS["hpc59"](*fake_steps53()), S.SESSIONS["hpc60"](*fake_steps55()), S.hpc61(), S.hpc62(), S.hpc63(*fake_steps63()), S.hpc64(), S.hpc65(*fake_steps65()), S.hpc66(), S.hpc67({("t4", "all_avg"): 55.0, ("t4", "all_nosearch_avg"): 100.0}),
                                      S.hpc68(), S.hpc69(*fake_steps_from(S.hpc68(), ("t6", "ideal+hr"))), S.hpc70(),
-                                     S.hpc71(*fake_steps_from(S.hpc70(), ("t2", S.small_key("ground", False)))), S.hpc72(fake_chip_steps()), S.hpc73(fake_chip_steps()), S.hpc74(fake_chip_steps())],
+                                     S.hpc71(*fake_steps_from(S.hpc70(), ("t2", S.small_key("ground", False)))), S.hpc72(fake_chip_steps()), S.hpc73(fake_chip_steps()), S.hpc74(fake_chip_steps()), S.hpc75(fake_chip_steps())],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
                               "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48", "hpc49", "hpc50", "hpc51",
                               "hpc52", "hpc53", "hpc54", "hpc55", "hpc56", "hpc57", "hpc58", "hpc59", "hpc60", "hpc61", "hpc62", "hpc63", "hpc64", "hpc65", "hpc66", "hpc67",
-                              "hpc68", "hpc69", "hpc70", "hpc71", "hpc72", "hpc73", "hpc74"])
+                              "hpc68", "hpc69", "hpc70", "hpc71", "hpc72", "hpc73", "hpc74", "hpc75"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
@@ -663,3 +663,18 @@ def test_the_radio_gain_and_the_solar_input_are_switches_of_their_own():
     radios, solars = S.hpc73(fake_chip_steps()), S.hpc74(fake_chip_steps())
     assert len(radios.runs) == 3 * 4 * len(S.RADIO_GAINS) * 5 and len(solars.runs) == 2 * 4 * len(S.SOLAR_SCALES) * 5
     assert "t1-ground_line_avg-rf12-s44" in {run.label for run in radios.runs} and "t3-static_all_avg-hr-solar0.5-s42" in {run.label for run in solars.runs}
+
+
+def test_the_mix_of_hardware_is_a_switch_of_its_own():
+    """Without it a run keeps the default classes (CLASS_PATTERNS[4] is the default rule); with it the run's
+    class_pattern has that many GPU satellites per plane besides the root."""
+    from ho_fl.sat.roles import Roles
+    base, mix = S.Run("x", "t2", "all_avg"), S.Run("x", "t2", "all_avg", gpus=2)
+    assert "class_pattern" not in base.fields() and SatConfig().resolve().class_pattern == ""
+    assert SatConfig(**mix.fields()).resolve().class_pattern == S.CLASS_PATTERNS[2]
+    assert S.CLASS_PATTERNS[4] == "".join(Roles(12, 10).kind(slot) for slot in range(10))
+    assert all(pattern.count("H") == count and pattern.count("B") == 1 and len(pattern) == 10 for count, pattern in S.CLASS_PATTERNS.items())
+    assert mix.group()[1] == "all_avg+gpu2" and R.config_name("all_avg+gpu2").endswith("每个轨道面除强星外 2 颗 GPU 卫星")
+    mixes = S.hpc75(fake_chip_steps())
+    assert len(mixes.runs) == 3 * len(S.CHIP_CONFIGS) * len(S.GPU_COUNTS) * 5
+    assert "t3-all_avg-hr-gpu7-s46" in {run.label for run in mixes.runs} and 4 not in S.GPU_COUNTS

@@ -19,6 +19,17 @@ def test_numbering_and_classes():
     assert sorted(roles.grid_neighbours(0)) == [1, 9, 10, 110] and sorted(roles.grid_neighbours(115)) == [5, 105, 114, 116]
 
 
+def test_a_class_pattern_replaces_the_default_classes():
+    default, mix = Roles(12, 10), Roles(12, 10, "BZZHZZZHZZ")
+    assert default.pattern is None and Roles(12, 10, "").pattern is None
+    assert [Roles(12, 10, "BZHZHZHZHZ").kind(sid) for sid in range(120)] == [default.kind(sid) for sid in range(120)]
+    assert [mix.kind(sid) for sid in range(10, 20)] == list("BZZHZZZHZZ") and [len(mix.members(kind)) for kind in "BHZ"] == [12, 24, 84]
+    assert [mix.tier(sid) for sid in (30, 33, 34)] == [0, 1, 2] and mix.root(3) == default.root(3)
+    for pattern in ("ZBZHZHZHZH", "BZZHZ", "BBZHZHZHZH", "BXZHZHZHZH"):
+        with pytest.raises(ValueError):
+            Roles(12, 10, pattern)
+
+
 def test_hops_and_paths_to_the_plane_root():
     roles = Roles(12, 10)
     assert [roles.hops_to_root(sid) for sid in range(20, 30)] == [0, 1, 2, 3, 4, 5, 4, 3, 2, 1]
@@ -76,7 +87,8 @@ def test_paths_follow_the_cache_directory():
     {"scenario": "s9"}, {"hours": 0}, {"hours": 0.1}, {"mu": 0.0}, {"server_lr": 0.0}, {"E": 0}, {"eval_every": 0},
     {"round_s": 610}, {"deadline_s": 700}, {"pi": {"B": 0.5}}, {"pi": {"B": 0.5, "H": 2.0, "Z": 0.1}},
     {"slowdown": {"B": 1, "H": 0, "Z": 150}}, {"gs_sites": []}, {"gs_sites": ["oslo"]}, {"eval_split": "train"},
-    {"faults": "faults.json"},
+    {"faults": "faults.json"}, {"class_pattern": "BZH"}, {"class_pattern": "ZBHZHZHZHZ"}, {"class_pattern": "BZHZHZHZHB"},
+    {"class_pattern": "BZHZHZHZHZ", "variant": "zonly"},
 ])
 def test_resolve_rejects_invalid_settings(fields):
     with pytest.raises(ValueError):

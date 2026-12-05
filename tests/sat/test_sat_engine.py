@@ -999,3 +999,20 @@ def test_the_served_average_follows_splits_and_merges_of_the_replicas():
     groups.merge_identical()
     averages.update(groups)
     assert list(averages.states) == [first] and torch.equal(averages.state(first)["w"], torch.full((2,), 0.875))
+
+
+def test_a_class_pattern_changes_who_does_what_and_nothing_else(make):
+    """The mix of hardware (class_pattern): the satellites act by the pattern's classes, the trace and the partition
+    stay the default's, and the strong satellites alone, who do not depend on the others' hardware, give the same bits.
+    A pattern without forward-only satellites leaves the search without probes."""
+    pattern = "BZZHZZZHZZ"
+    cfg = make(method="m7", variant="fo_mean,line", class_pattern=pattern)
+    summary, base = run(cfg), run(make(method="m7", variant="fo_mean,line"))
+    ledger = read_jsonl(Path(cfg.output) / "ledger.jsonl")
+    assert ledger and all(row["kind"] == pattern[row["slot"]] for row in ledger)
+    assert summary["trace_sha256"] == base["trace_sha256"] and summary["partition_sha256"] == base["partition_sha256"]
+    assert summary["participations"]["H"] < base["participations"]["H"] and summary["participations"]["Z"] > base["participations"]["Z"]
+    backbone, plain = run(make(method="m2", class_pattern=pattern)), run(make(method="m2"))
+    assert backbone["final_parameter_sha256"] == plain["final_parameter_sha256"]
+    every_gpu = run(make(method="m7", variant="fo_mean,line", class_pattern="BHHHHHHHHH"))
+    assert every_gpu["participations"]["Z"] == 0 and every_gpu["energy_wh_per_satellite_day"]["compute"]["Z"] is None
