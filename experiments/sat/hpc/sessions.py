@@ -58,6 +58,11 @@ CONFIGS = {
     "revised_shrink": ("m7", "fo_shrink,line", "修订后的方法，一阶平均按测出的噪声收缩（发来者少时向 HO-FL 的规则靠）"),
     "ground_shrink": ("m1", "fo_shrink,line", "地面服务器版，一阶平均按测出的噪声收缩，加步长搜索（1 个地面站）"),
     "shrink_hless2": ("m7", "fo_shrink,line,hless2", "修订后的方法，一阶平均按测出的噪声收缩，GPU 卫星显存少两档"),
+    # 2026-12-05 (hpc26): the other end of the shrink, HO-FL's rule (divide by all participants) with the step search; the
+    # shrunk mean sat at that rule in about half to three quarters of the rounds of hpc24, so this separates the two.
+    "revised_all": ("m7", "line", "修订后的方法，但一阶部分照 HO-FL 的规则除以全部参与者（只加步长搜索）"),
+    "ground_line": ("m1", "line", "地面服务器版 HO-FL，加步长搜索（1 个地面站）"),
+    "all_hless2": ("m7", "line,hless2", "修订后的方法，一阶部分除以全部参与者，GPU 卫星显存少两档"),
 }
 GROUND_THREE = ["cambridge", "punta_arenas", "hartebeesthoek"]   # the three stations of config.GROUND_STATIONS
 
@@ -1040,7 +1045,6 @@ def hpc23(steps):
 
 
 # --- hpc24 and hpc25: the mean over the senders shrunk by the measured noise scale (2026-12-05) -----------------------------
-SHRINK_TUNED = ("revised_shrink", "revised_shrink+hr", "ground_shrink+hr", "ground_shrink+hr+3gs")   # the step keys hpc25 needs
 
 
 def hpc24():
@@ -1123,7 +1127,85 @@ def hpc25(steps):
     return Session("hpc25", "按测出的噪声收缩的一阶平均：测试集", tuple(runs), (), (), notes)
 
 
+# --- hpc26 and hpc27: HO-FL's rule with the step search, the other end of the shrink (2026-12-05) -------------------------
+
+
+def hpc26():
+    """The server step of the revised method with HO-FL's rule for the first-order part (each tensor's sum divided by
+    all participants, not by its senders) and the step search: the grid of hpc24, so that the three rules (mean over
+    the senders, shrunk mean, HO-FL's rule) meet on the same runs. In hpc24 the shrunk mean sat at HO-FL's rule for
+    the lowest block in 57 % to 89 % of the rounds; whether the measured noise scale adds anything beyond that rule is
+    what this and hpc27 answer. The ground server with HO-FL's rule and the step search, one and three stations, with
+    the head rule, separates the search from the rule there (hpc19 and hpc24 changed both at once)."""
+    runs, tunings = [], []
+
+    def grid(task, config="revised_all", seed=42, head_rows=False, pi_b=None, gs3=False):
+        labels = []
+        for step in STEPS_WIDE:
+            runs.append(Run(run_label(task, config, head_rows=head_rows, pi_b=pi_b, server_lr=step, seed=None if seed == 42 else seed,
+                                      prefix="tune-", gs3=gs3), task, config, seed=seed, hours=TUNE_HOURS, server_lr=step, head_rows=head_rows,
+                            pi_b=pi_b, gs3=gs3))
+            labels.append((step, runs[-1].label))
+        return tuple(labels)
+
+    for task in ("t3", "t2", "t1"):
+        tunings.append(Tuning(task, "revised_all", grid(task)))
+        for seed in ROBUST_SEEDS:
+            grid(task, seed=seed)
+    for task in ("t3", "t2"):
+        tunings.append(Tuning(task, "revised_all+hr", grid(task, head_rows=True)))
+    for task in ("t2", "t3"):
+        for pi_b in SCARCE_TUNED:
+            tunings.append(Tuning(task, f"revised_all+pib{pi_b:g}", grid(task, pi_b=pi_b)))
+    for gs3 in (False, True):
+        tunings.append(Tuning("t3", "ground_line+hr" + ("+3gs" if gs3 else ""), grid("t3", "ground_line", head_rows=True, gs3=gs3)))
+    notes = ("全部是 12 个仿真小时、验证集；服务器步长 1、3、10、30、100；种子 42 到 44（分类头按类别平均、强星稀缺、地面服务器版只有种子 42）。和 hpc24 同一个网格。",
+             "HO-FL 的规则：每一层的一阶更新之和除以这一轮所有计入的卫星，不管有几颗卫星发来了这一层。按噪声收缩的平均在 hpc24 里一半以上的轮次停在这个规则上；"
+             "这里把两者分开：测出的噪声规模如果只是让我们回到 HO-FL 的规则，这一组应该和 hpc24 一样好。")
+    return Session("hpc26", "HO-FL 的一阶规则加步长搜索：选服务器步长", tuple(runs), tuple(tunings), (), notes)
+
+
+def hpc27(steps):
+    """hpc25 with HO-FL's rule for the first-order part instead of the shrunk mean: the same runs, seeds and settings,
+    at the step hpc26 selected with the usual data (no re-selection for a regime). ``steps``: hpc26's."""
+    keys = [("t3", "revised_all"), ("t3", "revised_all+hr"), ("t2", "revised_all"), ("t1", "revised_all"),
+            ("t3", "ground_line+hr"), ("t3", "ground_line+hr+3gs")]
+    missing = [key for key in keys if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc26 and read its report first")
+    runs = []
+    for task, rows in (("t3", False), ("t3", True), ("t2", False), ("t1", False)):
+        for seed in SEEDS:
+            runs.append(Run(run_label(task, "revised_all", head_rows=rows, seed=seed), task, "revised_all", seed=seed, eval_split="test",
+                            head_rows=rows, server_lr=steps[task, "revised_all" + ("+hr" if rows else "")]))
+    for alpha in (0.1, 0.5):
+        for seed in SEEDS[:3]:
+            runs.append(Run(run_label("t3", "revised_all", head_rows=True, seed=seed) + f"-sa{alpha:g}", "t3", "revised_all", seed=seed,
+                            eval_split="test", head_rows=True, satellite_alpha=alpha, server_lr=steps["t3", "revised_all+hr"]))
+    for task, alphas in (("t2", (0.1, 0.5)), ("t1", (0.1,))):
+        for alpha in alphas:
+            for seed in SEEDS[:3]:
+                runs.append(Run(run_label(task, "revised_all", seed=seed) + f"-sa{alpha:g}", task, "revised_all", seed=seed,
+                                eval_split="test", satellite_alpha=alpha, server_lr=steps[task, "revised_all"]))
+    for task in ("t3", "t2"):
+        for pi_b in SCARCE_TUNED:
+            for seed in SEEDS[:3]:
+                runs.append(Run(run_label(task, "revised_all", pi_b=pi_b, seed=seed), task, "revised_all", seed=seed, eval_split="test",
+                                pi_b=pi_b, server_lr=steps[task, "revised_all"]))
+    for seed in SEEDS[:3]:
+        runs.append(Run(run_label("t3", "all_hless2", pi_b=0.1, seed=seed), "t3", "all_hless2", seed=seed, eval_split="test", pi_b=0.1,
+                        server_lr=steps["t3", "revised_all"]))
+    for gs3 in (False, True):
+        for seed in SEEDS:
+            runs.append(Run(run_label("t3", "ground_line", head_rows=True, seed=seed, gs3=gs3), "t3", "ground_line", seed=seed,
+                            eval_split="test", head_rows=True, gs3=gs3, server_lr=steps["t3", "ground_line+hr" + ("+3gs" if gs3 else "")]))
+    notes = ("测试集，24 个仿真小时；步长都是 hpc26 在常规数据上选的，面内数据差异、强星稀缺、显存少两档时不重新选。运行、种子、设置和 hpc25 一一对应，"
+             "只是一阶部分照 HO-FL 的规则除以全部参与者。",
+             "三种一阶规则（按发来者平均、按噪声收缩、HO-FL 的规则）在同样的种子、同样的设置下由分析脚本配对比较。")
+    return Session("hpc27", "HO-FL 的一阶规则加步长搜索：测试集", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
-            "hpc24": hpc24, "hpc25": hpc25}
+            "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27}

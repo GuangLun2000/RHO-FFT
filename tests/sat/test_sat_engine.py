@@ -684,7 +684,7 @@ VARIANT_RUNS_NEW = {"m7 line_b": ("m7", "fo_mean,line_b"), "m7 line mom90": ("m7
                     "m2 mom90": ("m2", "mom90"), "m7 line head_rows": ("m7", "fo_mean,line,head_rows"),
                     "m0 zonly head_rows": ("m0", "zonly,head_rows"), "m7 line mom90 restart": ("m7", "fo_mean,line,mom90,restart"),
                     "m7 line trend": ("m7", "fo_mean,line,trend"), "m7 line back": ("m7", "fo_mean,line,back"),
-                    "m7 line shrink": ("m7", "fo_shrink,line")}
+                    "m7 line shrink": ("m7", "fo_shrink,line"), "m7 line all": ("m7", "line")}
 
 
 @pytest.fixture(scope="module")
@@ -702,7 +702,7 @@ def test_new_variants_keep_the_runs_paired_and_do_what_they_say(runs, variant_ru
     assert all(summary["status"] == "COMPLETED" for _, summary in new_variant_runs.values())
     full = {(row["round"], row["sid"]): row for row in read_jsonl(Path(runs["m7"][0].output) / "ledger.jsonl")}
     line = {(row["round"], row["sid"]): row for row in read_jsonl(Path(variant_runs["m7 line"][0].output) / "ledger.jsonl")}
-    for name in ("m7 line_b", "m7 line mom90", "m7 line head_rows", "m7 line shrink"):   # the same satellites, rounds, cuts and lottery
+    for name in ("m7 line_b", "m7 line mom90", "m7 line head_rows", "m7 line shrink", "m7 line all"):   # the same satellites, rounds, cuts and lottery
         assert {(row["round"], row["sid"]): (row["cut"], row["lottery"], row["kind"]) for row in ledgers[name]} == \
             {key: (row["cut"], row["lottery"], row["kind"]) for key, row in full.items()}
     # The backbone satellites probe: they flood a report and spend 2 x 5 forward passes more; the forward-only ones
@@ -743,6 +743,14 @@ def test_new_variants_keep_the_runs_paired_and_do_what_they_say(runs, variant_ru
     assert new_variant_runs["m7 line shrink"][1]["final_parameter_sha256"] != variant_runs["m7 line"][1]["final_parameter_sha256"]
     config = read_json(Path(new_variant_runs["m7 line shrink"][0].output) / "config.json")
     assert config["method_switches"]["fo_average"] == "shrunk" and "noise scale" in config["aggregation"]
+    # HO-FL's rule with the search: the same probes, no noise scale, and a third model.
+    divided = rounds["m7 line all"]
+    assert [row["search"]["reports"] for row in divided] == [row["search"]["reports"] for row in measured]
+    assert all("noise_scale" not in row["search"] for row in divided)
+    assert len({new_variant_runs[name][1]["final_parameter_sha256"]["0"] for name in ("m7 line all", "m7 line shrink")}
+               | {variant_runs["m7 line"][1]["final_parameter_sha256"]["0"]}) == 3
+    config = read_json(Path(new_variant_runs["m7 line all"][0].output) / "config.json")
+    assert config["method_switches"]["fo_average"] == "all" and config["method_switches"]["zo_search"]
     # Momentum on the backbone-only method: the first two rounds are the plain method's, later ones are not.
     plain = read_jsonl(Path(runs["m2"][0].output) / "rounds.jsonl")
     assert [row["task_loss"] for row in rounds["m2 mom90"][:2]] == [row["task_loss"] for row in plain[:2]]
