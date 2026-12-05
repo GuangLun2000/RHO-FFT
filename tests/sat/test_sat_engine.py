@@ -521,6 +521,22 @@ def test_new_variants_are_switches_too(make):
         make(method="m7", variant="fo_mean,line_b", q=3)
 
 
+def test_a_probe_on_one_batch_changes_only_the_probes(make):
+    """probe1: the forward-only satellites probe on the first of their E batches; who takes part, with which cut and
+    on which batches stays as with the whole probe (the simulated clock still charges it)."""
+    assert resolve("m7", ["line", "probe1"]).probe_batches == 1 and METHODS["m7"].probe_batches == 0
+    with pytest.raises(ValueError):
+        resolve("m7", ["probe1"])
+    whole, short = make(method="m7", variant="line"), make(method="m7", variant="line,probe1")
+    run(whole), run(short)
+    rows = [read_jsonl(Path(cfg.output) / "ledger.jsonl") for cfg in (whole, short)]
+    keys = ("round", "sid", "cut", "zo", "late", "arrival_s")
+    assert [[row[key] for key in keys] for row in rows[0]] == [[row[key] for key in keys] for row in rows[1]]
+    searches = [[row["search"] for row in read_jsonl(Path(cfg.output) / "rounds.jsonl")] for cfg in (whole, short)]
+    measured = [(a["examples"], b["examples"]) for a, b in zip(*searches) if a["reports"]]
+    assert measured and all(b * whole.E == a for a, b in measured)   # one of the E batches of every probe
+
+
 def test_head_rows_average_each_class_over_the_participants_that_saw_it():
     """Three participants on a head of three classes (weight 3 x 2, bias 3) and one block. Participant 0 saw
     classes 0 and 1, participant 1 class 1, participant 2 class 2; nobody saw a class twice except class 1."""

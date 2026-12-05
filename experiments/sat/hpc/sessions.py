@@ -2358,9 +2358,31 @@ def hpc55(steps54, top54):
     return Session("hpc55", "更大的语言模型（SmolLM3-3B）：测试", tuple(runs), tuple(tunings), (), notes)
 
 
+# --- hpc56: what the step-length search costs (2026-12-05, afternoon) ---------------------------------------------------------
+CONFIGS["all_probe1_avg"] = ("m7", "line,probe1,orbit_avg", "修订后的方法（一阶部分除以全部参与者），推理芯片卫星只在一个批次上测步长（也评估一个轨道周期的平均模型）")
+
+
+def hpc56(steps):
+    """The step-length search measured on one batch instead of the participation's five: the benchmark (bench1)
+    puts the probe at 3E forward passes, the largest compute item of our method on HumAID; on one batch it costs
+    E + 2 on a vision task (the head is trained on all E) and 3 on the text task. Our method otherwise unchanged, at
+    its step (``steps``: the main comparison's, as in hpc51), served average, test, a day, seeds 42 to 46, the
+    three tasks; paired with the method's runs."""
+    keys = {"t3": ("t3", "revised_all+hr"), "t2": ("t2", "revised_all"), "t1": ("t1", "revised_all")}
+    missing = sorted(key for key in keys.values() if key not in steps)
+    if missing:
+        raise KeyError(f"no server step for {missing}: give the runs root that holds hpc2, hpc4, hpc26, hpc28 and hpc32")
+    runs = [Run(run_label(task, "all_probe1_avg", head_rows=task == "t3", seed=seed), task, "all_probe1_avg", seed=seed, eval_split="test",
+                head_rows=task == "t3", server_lr=steps[keys[task]]) for task in ("t3", "t2", "t1") for seed in SEEDS]
+    notes = ("测试集，24 个仿真小时，种子 42 到 46，平均模型照常评估，用我们的方法原来的步长。",
+             "推理芯片卫星只在本次参与的第一个批次上测三个点的损失（原来在全部 5 个批次上）；其他都不变，仿真里的计算时间和能耗仍按完整的测量算，"
+             "所以谁参加、分界在哪、用哪些批次都和原来的运行完全一样，差别只来自测量。")
+    return Session("hpc56", "步长搜索的成本：只在一个批次上测", tuple(runs), (), (), notes)
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
             "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21, "hpc22": hpc22, "hpc23": hpc23,
             "hpc24": hpc24, "hpc25": hpc25, "hpc26": hpc26, "hpc27": hpc27, "hpc28": hpc28, "hpc29": hpc29, "hpc30": hpc30, "hpc31": hpc31, "hpc32": hpc32, "hpc33": hpc33, "hpc34": hpc34,
             "hpc35": hpc35, "hpc36": hpc36, "hpc37": hpc37, "hpc38": hpc38, "hpc39": hpc39, "hpc40": hpc40, "hpc41": hpc41, "hpc42": hpc42, "hpc43": hpc43, "hpc44": hpc44, "hpc45": hpc45, "hpc46": hpc46, "hpc47": hpc47, "hpc48": hpc48, "hpc49": hpc49, "hpc50": hpc50, "hpc51": hpc51,
-            "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55}
+            "hpc52": hpc52, "hpc53": hpc53, "hpc54": hpc54, "hpc55": hpc55, "hpc56": hpc56}

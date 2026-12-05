@@ -262,7 +262,8 @@ def run(cfg):
                 reports[sid] = train_participation(b, groups.state(group), r, sid, decisions[sid].cut,
                                                    zo=decisions[sid].zo and not method.zo_search)
                 if method.zo_search and decisions[sid].zo and groups.step(group) is not None:
-                    probes[sid] = probe_step(b, groups.state(group), groups.step(group), reports[sid].batches,
+                    measured = reports[sid].batches[:method.probe_batches] if method.probe_batches else reports[sid].batches
+                    probes[sid] = probe_step(b, groups.state(group), groups.step(group), measured,
                                              points=PROBE_POINTS_BACK if method.back else PROBE_POINTS)
                 if method.head_rows:   # the classes of the examples the participant trained on in this round
                     used = torch.as_tensor([i for batch in reports[sid].batches for i in batch], dtype=torch.long)

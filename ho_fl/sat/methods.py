@@ -155,6 +155,8 @@ class Method:
     trend: float = 0.0        # with a search: probe and extend along an average of past steps, keeping this share of it each round
     back: bool = False        # with a search: probe one previous step behind, at and ahead of the model; the extension may undo a step
     served_average: bool = False   # evaluations also read every replica averaged over one orbital period (variant "orbit_avg")
+    probe_batches: int = 0    # with a search: the prober measures on this many of its participation's batches; 0: all E
+                              # (variant "probe1": the first; the simulated clock and energy still charge the whole probe)
 
     @property
     def upstream_rule(self):
@@ -201,6 +203,7 @@ VARIANTS = {
     "back": {"back": True},
     "fo_shrink": {"fo_average": "shrunk"},
     "orbit_avg": {"served_average": True},
+    "probe1": {"probe_batches": 1},
 }
 # Variants that cannot be combined: two searches, two fixed coefficients, and a fixed coefficient on a search whose
 # extension is switched off (``zo_zeroed`` with a search leaves the extension out; which of the two would hold?).
@@ -227,6 +230,8 @@ def resolve(key, variants=()):
     if "back" in chosen and not (searched and "trend" not in chosen and not any(name in chosen for name in ("mom50", "mom90", "zo_zeroed"))):
         raise ValueError("Variant 'back' lets a search take back part of the last step: it needs a search whose extension is used "
                          "(no fixed coefficient, no zo_zeroed) and is not combined with trend")
+    if "probe1" in chosen and not searched:
+        raise ValueError("Variant 'probe1' shortens the probes of a step-length search: it needs line or line_b")
     if "fo_only" in chosen and any(name in chosen for name in ("zo_zeroed", "line_b")):
         raise ValueError("fo_only switches the zeroth-order part off; zo_zeroed and line_b have nothing left to act on")
     for name in chosen:

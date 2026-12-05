@@ -121,11 +121,12 @@ def fake_steps55():
                                      S.hpc48({key: 100.0 for key in S.UPWARD}, {("t3", "per_node_brief+hr"): 100.0, ("t1", "zo_flood"): 300.0,
                                                                                 ("t1", "revised_all"): 100.0, ("t3", "per_node_all+hr"): 300.0}),
                                      S.hpc49(), S.hpc50(*fake_steps50()), S.hpc51(*fake_steps51()),
-                                     S.hpc52(), S.hpc53(*fake_steps53()), S.hpc54(), S.hpc55(*fake_steps55())],
+                                     S.hpc52(), S.hpc53(*fake_steps53()), S.hpc54(), S.hpc55(*fake_steps55()),
+                                     S.hpc56(fake_steps51()[0])],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
                               "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21", "hpc22", "hpc23", "hpc24", "hpc25", "hpc26", "hpc27", "hpc28", "hpc29", "hpc30", "hpc31",
                               "hpc32", "hpc33", "hpc34", "hpc35", "hpc36", "hpc37", "hpc38", "hpc39", "hpc40", "hpc41", "hpc42", "hpc43", "hpc44", "hpc45", "hpc46", "hpc47", "hpc48", "hpc49", "hpc50", "hpc51",
-                              "hpc52", "hpc53", "hpc54", "hpc55"])
+                              "hpc52", "hpc53", "hpc54", "hpc55", "hpc56"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))

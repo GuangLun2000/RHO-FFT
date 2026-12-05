@@ -101,7 +101,7 @@ CLASS_SPECS = {
 METHODS = ("m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7")   # every method of the brief
 DATA_VARIANTS = ("zonly",)           # another partition of the data (section 7.3)
 METHOD_VARIANTS = ("fo_mean", "zo_zeroed", "line", "line_b", "mom50", "mom90", "head_rows", "fo_only", "no_z", "ztop", "fill",
-                   "hmore", "hless", "hless2", "restart", "trend", "back", "fo_shrink", "orbit_avg")   # ho_fl.sat.methods.VARIANTS
+                   "hmore", "hless", "hless2", "restart", "trend", "back", "fo_shrink", "orbit_avg", "probe1")   # ho_fl.sat.methods.VARIANTS
 VARIANTS = DATA_VARIANTS + METHOD_VARIANTS            # the remaining variants of section 6.7 follow with E2
 
 
