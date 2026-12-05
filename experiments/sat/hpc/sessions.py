@@ -921,6 +921,45 @@ def hpc20(steps):
     return Session("hpc20", "地面站本身的代价（五个种子）；EuroSAT 强星变少、重新选步长之后", tuple(runs), (), (), notes, (), tuple(contrasts))
 
 
+# --- hpc21: the hybrid satellites' memory where the method matters most (2026-12-05) ---------------------------------------
+LADDER = ("revised_hmore", "revised_hless", "revised_hless2")   # one ladder step more, one and two less than the default
+
+
+def hpc21(steps):
+    """How many blocks the hybrid satellites can backpropagate through, on RESISC45 where the method matters most.
+    hpc18 found the orbit-aware cut 7 to 13 points ahead of the static one when the data of a plane differ or the
+    backbone satellites are scarce (1.8 with the usual data): is that the number of blocks the hybrid satellites
+    train? One ladder step more (idle 0, imaging 3), one and two less (6 and 9; 9 and 12) than the default (3 and 6):
+    within-plane spreads 0.1, 0.5 and the default with the head rule (hpc9's and the main table's seeds), backbone
+    satellites invited with probability 0.1 and 0.05 (hpc8's seeds); three seeds, test split, one simulated day, at
+    the revised method's step from hpc4. ``steps``: hpc4's."""
+    missing = [key for key in (("t3", "revised"), ("t3", "revised+hr")) if key not in steps]
+    if missing:
+        raise KeyError(f"no selected server step for {missing}: run hpc4 and read its report first")
+    runs, labels, contrasts = [], {}, []
+    for alpha in (0.1, 0.5, None):
+        for config in LADDER:
+            for seed in SEEDS[:3]:
+                label = run_label("t3", config, head_rows=True, seed=seed) + (f"-sa{alpha:g}" if alpha is not None else "")
+                runs.append(Run(label, "t3", config, seed=seed, eval_split="test", head_rows=True, satellite_alpha=alpha,
+                                server_lr=steps["t3", "revised+hr"]))
+                labels[config, alpha, seed] = label
+    for pi_b in (0.1, 0.05):
+        for config in LADDER:
+            for seed in SEEDS[:3]:
+                label = run_label("t3", config, pi_b=pi_b, seed=seed)
+                runs.append(Run(label, "t3", config, seed=seed, eval_split="test", pi_b=pi_b, server_lr=steps["t3", "revised"]))
+                labels[config, f"pib{pi_b:g}", seed] = label
+    for setting, text in ((0.1, "面内数据差异 α=0.1"), (0.5, "面内数据差异 α=0.5"), (None, "常规数据"), ("pib0.1", "强星受邀概率 0.1"),
+                          ("pib0.05", "强星受邀概率 0.05")):
+        contrasts.append(Contrast(f"RESISC45，{text}：{CONFIGS['revised_hmore'][2]} 对 {CONFIGS['revised_hless2'][2]}",
+                                  tuple((seed, labels["revised_hmore", setting, seed], labels["revised_hless2", setting, seed]) for seed in SEEDS[:3])))
+    notes = ("GPU 卫星的显存（能反传几层）：默认空闲时分界 3、成像时 6（ViT 共 12 层）；多一档是 0 和 3，少一档是 6 和 9，少两档是 9 和 12。",
+             "RESISC45，测试集，24 个仿真小时，种子 42 到 44，用修订后的方法在 hpc4 选出的步长：面内数据差异 α=0.1、0.5 和常规数据（分类头按类别平均，"
+             "和 hpc9、主表同样的种子），强星受邀概率 0.1、0.05（和 hpc8 同样的种子）。默认档位的结果在 hpc5、hpc8、hpc9。")
+    return Session("hpc21", "RESISC45：GPU 卫星能反传几层，在数据差异大和强星稀缺时值多少", tuple(runs), (), (), notes, (), tuple(contrasts))
+
+
 SESSIONS = {"hpc1": hpc1, "hpc2": hpc2, "hpc3": hpc3, "hpc4": hpc4, "hpc5": hpc5, "e3": e3, "hpc6": hpc6, "hpc7": hpc7, "hpc8": hpc8, "hpc9": hpc9,
             "e3r": e3r, "hpc10": hpc10, "hpc11": hpc11, "hpc12": hpc12, "hpc13": hpc13, "hpc14": hpc14, "hpc15": hpc15, "hpc16": hpc16,
-            "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20}
+            "hpc17": hpc17, "hpc18": hpc18, "hpc19": hpc19, "hpc20": hpc20, "hpc21": hpc21}

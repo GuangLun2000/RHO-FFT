@@ -47,9 +47,10 @@ def fake_steps5():
                                      S.hpc15(), S.hpc16({(task, "revised_trend" + rows): 3.0 for task in ("t1", "t2", "t3") for rows in ("", "+hr")}),
                                      S.hpc17(fake_steps5()), S.hpc18(fake_steps5()), S.hpc19(),
                                      S.hpc20({**{("t3", key): 3.0 for key in S.GROUND_REVISED_T3},
-                                              **{("t2", f"{config}+pib{pi:g}"): 3.0 for config in S.SCARCE_RETUNE_T2 for pi in S.SCARCE_TUNED}})],
+                                              **{("t2", f"{config}+pib{pi:g}"): 3.0 for config in S.SCARCE_RETUNE_T2 for pi in S.SCARCE_TUNED}}),
+                                     S.hpc21(fake_steps5())],
                          ids=["hpc1", "hpc2", "hpc3", "hpc4", "hpc5", "e3", "hpc6", "hpc7", "hpc8", "hpc9", "e3r", "hpc10", "hpc11", "hpc12",
-                              "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20"])
+                              "hpc13", "hpc14", "hpc15", "hpc16", "hpc17", "hpc18", "hpc19", "hpc20", "hpc21"])
 def test_sessions_are_well_formed(session):
     labels = [run.label for run in session.runs]
     assert len(labels) == len(set(labels))
